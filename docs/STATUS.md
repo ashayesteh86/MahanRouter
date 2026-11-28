@@ -1,4 +1,4 @@
-# Status (2026-11-22, version 0.6.0)
+# Status (2026-11-28, version 0.7.0)
 
 ## Built and tested
 

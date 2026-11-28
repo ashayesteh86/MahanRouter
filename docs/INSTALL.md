@@ -37,7 +37,7 @@ Tested on:
 It is a Debian 12 system, so Proxmox, Hyper-V and most x86-64 PCs with
 Debian-supported NICs should work as well, but they have not been tested yet.
 
-ARM and MIPS builds of the agent exist, but there is no image for them yet.
+For 64-bit ARM machines with UEFI there is a separate ISO (`-arm64.iso`), see below. ARM boards without UEFI and MIPS have no image yet.
 
 ## 2. Get the ISO
 
@@ -46,7 +46,7 @@ ARM and MIPS builds of the agent exist, but there is no image for them yet.
 next to it:
 
 ```bash
-sha256sum -c mahan-router-0.6.0-amd64.iso.sha256
+sha256sum -c mahan-router-0.7.0-amd64.iso.sha256
 ```
 
 **Or build it yourself** on a Debian 12 or Ubuntu 22.04+ machine:
@@ -78,7 +78,8 @@ The same system can be built for 64-bit ARM machines **with UEFI firmware**:
 ARM servers (Ampere and the like), ARM virtual machines (QEMU/KVM `virt`,
 VMware Fusion on Apple silicon, cloud ARM instances) and boards whose
 firmware is UEFI. Boards that start from U-Boot without UEFI (most small
-routers and modems) need their own image and are not covered.
+routers and modems) need their own image and are not covered. Releases from
+0.7.0 on include `mahan-router-<version>-arm64.iso`; to build it yourself:
 
 ```bash
 sudo apt install -y qemu-user-static binfmt-support docker.io
@@ -134,7 +135,7 @@ network device for the LAN on its own bridge (`vmbr1`, for example).
 Write the ISO to a USB stick:
 
 ```bash
-sudo dd if=mahan-router-0.6.0-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
+sudo dd if=mahan-router-0.7.0-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
 ```
 
 Boot from the stick. On a PC, ports are numbered in PCI order: the on-board

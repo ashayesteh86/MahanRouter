@@ -23,7 +23,7 @@
 **دانلود:** فایل `mahan-router-<version>-amd64.iso` را از [صفحه‌ی Releases](https://github.com/ashayesteh86/MahanRouter/releases/latest) بگیرید و با فایل `.sha256` کنارش بررسی کنید:
 
 ```bash
-sha256sum -c mahan-router-0.6.0-amd64.iso.sha256
+sha256sum -c mahan-router-0.7.0-amd64.iso.sha256
 ```
 
 **یا خودتان بسازید** روی Debian 12 یا Ubuntu 22.04 به بعد:
@@ -47,7 +47,7 @@ cd MahanRouter && sudo image/build-iso.sh
 
 ### ISO برای ARM (arm64)
 
-همین سیستم برای دستگاه‌های ARM شصت‌وچهار بیتی **با firmware نوع UEFI** هم ساخته می‌شود: سرورهای ARM (مثل Ampere)، ماشین‌های مجازی ARM (‏QEMU/KVM `virt`، ‏VMware Fusion روی Apple silicon، سرورهای ابری ARM) و بوردهایی که UEFI دارند. بوردهایی که با U-Boot و بدون UEFI بالا می‌آیند (بیشتر روترها و مودم‌های کوچک) ایمیج جدا لازم دارند و این ISO برای آن‌ها نیست.
+همین سیستم برای دستگاه‌های ARM شصت‌وچهار بیتی **با firmware نوع UEFI** هم ساخته می‌شود: سرورهای ARM (مثل Ampere)، ماشین‌های مجازی ARM (‏QEMU/KVM `virt`، ‏VMware Fusion روی Apple silicon، سرورهای ابری ARM) و بوردهایی که UEFI دارند. بوردهایی که با U-Boot و بدون UEFI بالا می‌آیند (بیشتر روترها و مودم‌های کوچک) ایمیج جدا لازم دارند و این ISO برای آن‌ها نیست. از نسخه‌ی 0.7.0 فایل `mahan-router-<version>-arm64.iso` در صفحه‌ی Releases هست؛ برای ساخت آن:
 
 ```bash
 sudo apt install -y qemu-user-static binfmt-support docker.io
@@ -97,7 +97,7 @@ sudo image/test-vm.sh all
 ISO را روی فلش بنویسید:
 
 ```bash
-sudo dd if=mahan-router-0.6.0-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
+sudo dd if=mahan-router-0.7.0-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
 ```
 
 از فلش بوت کنید. پورت‌ها به ترتیب PCI شماره می‌خورند؛ معمولاً پورت روی مادربرد `ether1` می‌شود.

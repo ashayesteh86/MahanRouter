@@ -61,10 +61,9 @@ config, Git history with commit-confirm, and a Persian/English web panel.
 | ![SSH tunnel](docs/images/vpn-ssh.png) | ![DHCP](docs/images/dhcp.png) |
 | ![IPsec site-to-site](docs/images/vpn-ipsec.png) | ![Changes](docs/images/changes.png) |
 
-> **Status:** early (0.6.0). The ISO is tested on VMware and in QEMU (BIOS and
-> UEFI), not yet on physical hardware. IPsec is only there for L2TP (no
-> IKEv2 or site-to-site IPsec), there are no per-IP queues and no
-> A/B update yet. [docs/STATUS.md](docs/STATUS.md) lists what
+> **Status:** early (0.7.0). The ISO is tested on VMware and in QEMU (BIOS and
+> UEFI), not yet on physical hardware; the arm64 ISO is tested in QEMU only.
+> There are no per-IP queues and no A/B update yet. [docs/STATUS.md](docs/STATUS.md) lists what
 > is built and what is still missing. The design is in
 > [docs/ARCHITECTURE.fa.md](docs/ARCHITECTURE.fa.md) (Persian).
 
