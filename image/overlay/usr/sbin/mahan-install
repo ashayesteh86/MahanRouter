@@ -6,7 +6,7 @@
 #   mahan-install --from-cmdline  used by the boot menu (mahan.install) and
 #                                 by tests (mahan.autoinstall=/dev/sda)
 #
-# Layout (MBR/msdos, boots on BIOS and UEFI):
+# Layout (MBR/msdos, boots on BIOS and UEFI; arm64 machines are UEFI only):
 #   1  512 MiB  EFI system (FAT32, type 0xef)
 #   2  rest     root (ext4, label mahan-root, active/boot flag)
 # MBR, not GPT: some BIOSes (VMware's among them) report "No bootable device"
@@ -140,7 +140,12 @@ EOF
 rm -f "$TARGET/etc/systemd/system/multi-user.target.wants/mahan-installer.service" \
       "$TARGET/etc/systemd/system/mahan-installer.service"
 
-echo ">> installing boot loader (BIOS + UEFI)"
+MACHINE=$(uname -m)
+if [ "$MACHINE" = aarch64 ]; then
+  echo ">> installing boot loader (UEFI)"
+else
+  echo ">> installing boot loader (BIOS + UEFI)"
+fi
 for d in dev proc sys run; do mount --rbind "/$d" "$TARGET/$d"; mount --make-rslave "$TARGET/$d"; done
 LOG=/var/log/mahan-install-chroot.log
 step() { # label command...
@@ -153,8 +158,12 @@ step() { # label command...
 echo "   - removing live-boot"
 chroot "$TARGET" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get -y -qq purge live-boot live-boot-initramfs-tools >>"$LOG" 2>&1 </dev/null || true
 ls "$TARGET"/boot/initrd.img-* >/dev/null 2>&1 || step "building initramfs" update-initramfs -c -k all
-step "GRUB for BIOS" grub-install --target=i386-pc "$DISK"
-step "GRUB for UEFI" grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=mahan --removable --no-nvram
+if [ "$MACHINE" = aarch64 ]; then
+  step "GRUB for UEFI" grub-install --target=arm64-efi --efi-directory=/boot/efi --bootloader-id=mahan --removable --no-nvram
+else
+  step "GRUB for BIOS" grub-install --target=i386-pc "$DISK"
+  step "GRUB for UEFI" grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=mahan --removable --no-nvram
+fi
 step "GRUB menu" update-grub
 sync
 umount -lR "$TARGET"

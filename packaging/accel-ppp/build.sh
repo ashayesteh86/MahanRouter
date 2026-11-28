@@ -3,11 +3,12 @@
 # debian:12 container and packs the installed files into a tarball that
 # image/build-iso.sh unpacks into the image.
 #
-#   packaging/accel-ppp/build.sh <source.tar.gz> <out.tar.gz>
+#   packaging/accel-ppp/build.sh <source.tar.gz> <out.tar.gz> [amd64|arm64]
 set -euo pipefail
 SRC=$(realpath "$1"); OUT=$(realpath -m "$2")
+ARCH=${3:-amd64}
 mkdir -p "$(dirname "$OUT")"
-docker run --rm -v "$SRC:/src.tar.gz:ro" -v "$(dirname "$OUT"):/out" debian:12 bash -ec "
+docker run --rm --platform "linux/$ARCH" -v "$SRC:/src.tar.gz:ro" -v "$(dirname "$OUT"):/out" debian:12 bash -ec "
   apt-get update -qq && apt-get install -y -qq --no-install-recommends build-essential cmake libssl-dev libpcre2-dev >/dev/null
   mkdir /b && tar -xzf /src.tar.gz -C /b --strip-components=1 && cd /b && mkdir build && cd build
   cmake -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_BUILD_TYPE=Release -DKDIR=/nonexistent \

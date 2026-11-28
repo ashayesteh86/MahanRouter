@@ -29,6 +29,7 @@
 | VPN: L2TPv3 | Static tunnel (UDP or IP encapsulation), IP address or bridge member | same lab: ping across, port change rebuilds the tunnel |
 | Tunnels: GRE, IPIP, 6to4, GREv6 (kernel); EoIP, EoIPv6 (`mahan-eoip`, MikroTik format) | IP addresses; EoIP also as a bridge member; GRE key, EoIP tunnel ID and keepalive; firewall accepts each tunnel from its remote | same two-router lab: all six types ping across (IPv4 and IPv6 underlay), EoIP in a bridge on both sides, 1500-byte frames through EoIP/EoIPv6, keepalive takes the link down and up, disable/enable, wrong tunnel ID or GRE key stops traffic, delete; panel: GRE tunnel created in headless Chromium. **Not tried against a real MikroTik** (header layout from bbonev/eoip, unit-tested only). |
 | Policy routing | All LAN / chosen devices / all except Iranian addresses through a tunnel; DNS via tunnel; kill switch | real router, see above |
+| arm64 ISO | `ARCH=arm64`: same system and installer for 64-bit ARM with UEFI (GRUB arm64-efi, accel-ppp and sing-box built for arm64) | QEMU `virt` + AAVMF, emulated: ISO boots through UEFI to the installer, live boot with a LAN client (DHCP, DNS, NAT, panel), install to disk, boot from disk. **Not tried on ARM hardware**; boards without UEFI are not covered. |
 | Builds | static binaries for amd64/arm64/arm/mips/mipsle (~8 MB each) | built, not run on ARM/MIPS |
 
 ## Not built yet (phase 1 remainder)

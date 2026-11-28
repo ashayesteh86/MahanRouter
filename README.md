@@ -154,6 +154,10 @@ sudo image/build-iso.sh     # dist/iso/mahan-router-<version>-amd64.iso (~335 MB
 sudo image/test-vm.sh all   # QEMU: live boot, LAN client DHCP/DNS/NAT, auto-install, boot disk BIOS + UEFI
 ```
 
+For 64-bit ARM machines with UEFI firmware (ARM servers and VMs) the same
+scripts take `ARCH=arm64`; see [docs/INSTALL.md](docs/INSTALL.md#arm-arm64-iso).
+Tested in QEMU only, not on ARM hardware.
+
 - The ISO is Debian 12 with the services listed below, `open-vm-tools` and
   `qemu-guest-agent`. It boots a live system, or installs to disk with
   `mahan-install`, which is also a boot menu entry.

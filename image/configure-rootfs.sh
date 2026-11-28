@@ -30,6 +30,12 @@ cat > /etc/issue <<'EOF'
 EOF
 cp /etc/issue /etc/issue.net
 
+# arm64 (UEFI): the kernel takes its console from the firmware; the PC
+# serial port name and the VMware graphics workaround do not apply.
+if [ "$(dpkg --print-architecture)" = arm64 ]; then
+  sed -i 's/^GRUB_CMDLINE_LINUX=.*/GRUB_CMDLINE_LINUX=""/' /etc/default/grub
+fi
+
 # mahan-agent decides which services run; start from a known state.
 systemctl enable systemd-networkd mahan-agent nftables open-vm-tools ssh
 for u in kea-dhcp4-server unbound frr xl2tpd strongswan strongswan-starter openvpn; do

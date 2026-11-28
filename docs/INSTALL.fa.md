@@ -45,6 +45,20 @@ cd MahanRouter && sudo image/build-iso.sh
 - **اینترنت:** ساخت به اینترنت نیاز دارد، چون بسته‌های Debian و نسخه‌ی مشخص sing-box را دانلود می‌کند. sing-box با sha256 بررسی می‌شود.
 - **روزنه:** VPN اختصاصی ما فقط وقتی داخل ISO قرار می‌گیرد که سورس آن کنار همین مخزن باشد (`../mahan-vpn`). WireGuard و V2Ray همیشه هستند.
 
+### ISO برای ARM (arm64)
+
+همین سیستم برای دستگاه‌های ARM شصت‌وچهار بیتی **با firmware نوع UEFI** هم ساخته می‌شود: سرورهای ARM (مثل Ampere)، ماشین‌های مجازی ARM (‏QEMU/KVM `virt`، ‏VMware Fusion روی Apple silicon، سرورهای ابری ARM) و بوردهایی که UEFI دارند. بوردهایی که با U-Boot و بدون UEFI بالا می‌آیند (بیشتر روترها و مودم‌های کوچک) ایمیج جدا لازم دارند و این ISO برای آن‌ها نیست.
+
+```bash
+sudo apt install -y qemu-user-static binfmt-support docker.io
+make ARCH=arm64 build
+sudo ARCH=arm64 image/build-iso.sh     # dist/iso/mahan-router-<version>-arm64.iso
+sudo apt install -y qemu-system-arm qemu-efi-aarch64
+sudo ARCH=arm64 image/test-vm.sh all
+```
+
+روی سرور x86 بسته‌های arm64 با شبیه‌ساز نصب می‌شوند، پس ساخت به‌جای چند دقیقه حدود یک ساعت طول می‌کشد. ISO نسخه‌ی arm64 فقط با UEFI بوت می‌شود و نصب‌کننده همان چیدمان دیسک x86 را می‌نویسد. این نسخه تا امروز فقط در QEMU (ماشین `virt` شبیه‌سازی‌شده) تست شده، نه روی سخت‌افزار ARM.
+
 برای تست ISO قبل از استفاده در QEMU، این دستور بوت live، کلاینت LAN، نصب و بوت از دیسک با BIOS و UEFI را بررسی می‌کند:
 
 ```bash

@@ -72,6 +72,27 @@ cd MahanRouter && sudo image/build-iso.sh
   next to this repository (`../mahan-vpn`). Without it the ISO is built
   without Rozaneh. WireGuard and V2Ray are always included.
 
+### ARM (arm64) ISO
+
+The same system can be built for 64-bit ARM machines **with UEFI firmware**:
+ARM servers (Ampere and the like), ARM virtual machines (QEMU/KVM `virt`,
+VMware Fusion on Apple silicon, cloud ARM instances) and boards whose
+firmware is UEFI. Boards that start from U-Boot without UEFI (most small
+routers and modems) need their own image and are not covered.
+
+```bash
+sudo apt install -y qemu-user-static binfmt-support docker.io
+make ARCH=arm64 build
+sudo ARCH=arm64 image/build-iso.sh     # dist/iso/mahan-router-<version>-arm64.iso
+sudo apt install -y qemu-system-arm qemu-efi-aarch64
+sudo ARCH=arm64 image/test-vm.sh all
+```
+
+On an x86 build host the arm64 packages are set up under emulation, so the
+build takes about an hour instead of a few minutes. The arm64 ISO boots
+with UEFI only; the installer writes the same disk layout as on x86. So far
+it is tested only in QEMU (emulated `virt` machine), not on ARM hardware.
+
 To test the ISO in QEMU before using it (live boot, LAN client, install, and
 boot from disk with BIOS and UEFI):
 
