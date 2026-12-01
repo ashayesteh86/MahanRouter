@@ -7,23 +7,31 @@ import { Check, Chip, ConfirmButton, Empty, Field, Icon, ListInput, Ltr, Modal, 
 
 const FILTER_ACTIONS = ["accept", "drop", "reject", "return", "add-src-to-address-list", "add-dst-to-address-list"];
 const NAT_ACTIONS = ["masquerade", "src-nat", "dst-nat", "redirect", "accept", "return"];
+const MANGLE_ACTIONS = ["mark-connection", "mark-packet", "mark-routing", "change-dscp", "change-ttl", "change-mss", "accept", "drop", "return", "add-src-to-address-list", "add-dst-to-address-list"];
+const MANGLE_CHAINS = ["prerouting", "input", "forward", "output", "postrouting"];
+const PCC_MODES = ["both-addresses", "src-address", "dst-address", "both-addresses-and-ports", "src-address-and-port", "dst-address-and-port", "both-ports", "src-port", "dst-port"];
+const TCP_FLAGS = ["syn", "ack", "fin", "rst", "psh", "urg", "ece", "cwr"];
+const CHAINS: Record<Kind, string[]> = { filter: ["input", "forward", "output"], nat: ["srcnat", "dstnat"], mangle: MANGLE_CHAINS };
+const ACTIONS: Record<Kind, string[]> = { filter: FILTER_ACTIONS, nat: NAT_ACTIONS, mangle: MANGLE_ACTIONS };
+const TAGS: Record<Kind, string> = { filter: "f", nat: "n", mangle: "m" };
 const STATES = ["established", "related", "new", "invalid", "untracked"];
-const ACTION_TONE: Record<string, string> = { accept: "idle", drop: "talk", reject: "talk", masquerade: "sky", "src-nat": "sky", "dst-nat": "purple", redirect: "purple" };
+const ACTION_TONE: Record<string, string> = { accept: "idle", drop: "talk", reject: "talk", masquerade: "sky", "src-nat": "sky", "dst-nat": "purple", redirect: "purple", "mark-routing": "purple", "mark-connection": "sky", "mark-packet": "sky" };
 
-type Kind = "filter" | "nat";
+type Kind = "filter" | "nat" | "mangle";
 
 export default function Firewall() {
   const { tab = "filter" } = useParams();
   const nav = useNavigate();
   return (
     <div className="space-y-4">
-      <PageHead title={t("فایروال و NAT", "Firewall & NAT")} sub={t("مثل /ip firewall در میکروتیک: قانون‌ها به ترتیب از بالا بررسی می‌شوند.", "Like /ip firewall in RouterOS: rules are checked from the top down.")} />
+      <PageHead title={t("فایروال، NAT و Mangle", "Firewall, NAT & Mangle")} sub={t("مثل /ip firewall در میکروتیک: قانون‌ها به ترتیب از بالا بررسی می‌شوند.", "Like /ip firewall in RouterOS: rules are checked from the top down.")} />
       <Tabs value={tab} onChange={(id) => nav(`/firewall/${id}`)} tabs={[
         { id: "filter", label: t("فیلتر", "Filter"), icon: "shield" },
         { id: "nat", label: "NAT", icon: "route" },
+        { id: "mangle", label: "Mangle", icon: "edit" },
         { id: "lists", label: t("لیست آدرس‌ها", "Address lists"), icon: "list" },
       ]} />
-      {tab === "lists" ? <AddressLists /> : <RuleTable kind={tab === "nat" ? "nat" : "filter"} />}
+      {tab === "lists" ? <AddressLists /> : <RuleTable key={tab} kind={tab === "nat" || tab === "mangle" ? tab : "filter"} />}
     </div>
   );
 }
@@ -40,7 +48,18 @@ function summary(r: Rule) {
   if (r.connection_state) parts.push(`state=${r.connection_state}`);
   if (r.connection_nat_state) parts.push(`nat-state=${r.connection_nat_state}`);
   if (r.to_address || r.to_port) parts.push(`→ ${r.to_address || ""}${r.to_port ? `:${r.to_port}` : ""}`);
+  if (r.connection_mark) parts.push(`conn-mark=${r.connection_mark}`);
+  if (r.packet_mark) parts.push(`packet-mark=${r.packet_mark}`);
+  if (r.routing_mark) parts.push(`routing-mark=${r.routing_mark}`);
+  if (r.dscp) parts.push(`dscp=${r.dscp}`);
+  if (r.tcp_flags) parts.push(`tcp-flags=${r.tcp_flags}`);
+  if (r.packet_size) parts.push(`size=${r.packet_size}`);
+  if (r.src_address_type) parts.push(`src-type=${r.src_address_type}`);
+  if (r.dst_address_type) parts.push(`dst-type=${r.dst_address_type}`);
+  if (r.per_connection_classifier) parts.push(`pcc=${r.per_connection_classifier}`);
   if (r.address_list) parts.push(`→ list ${r.address_list}${r.address_list_timeout ? ` (${r.address_list_timeout})` : ""}`);
+  const to = r.new_connection_mark ?? r.new_packet_mark ?? r.new_routing_mark ?? r.new_dscp ?? r.new_ttl ?? r.new_mss;
+  if (to !== undefined) parts.push(`→ ${to}${r.passthrough === false ? "" : " (passthrough)"}`);
   return parts.filter(Boolean).join("  ");
 }
 
@@ -51,8 +70,8 @@ function RuleTable({ kind }: { kind: Kind }) {
   const [chain, setChain] = useState("all");
   if (!cfg) return null;
   const rules = cfg.firewall?.[kind] || [];
-  const chains = kind === "filter" ? ["input", "forward", "output"] : ["srcnat", "dstnat"];
-  const tag = kind === "filter" ? "f" : "n";
+  const chains = CHAINS[kind];
+  const tag = TAGS[kind];
   const showCounters = !status?.has_candidate;
   const mutate = (fn: (list: Rule[]) => void, msg?: string) => edit((c) => {
     c.firewall = c.firewall || {};
@@ -60,9 +79,10 @@ function RuleTable({ kind }: { kind: Kind }) {
     fn(list);
   }, msg);
   const move = (i: number, d: number) => mutate((l) => { const j = i + d; if (j < 0 || j >= l.length) return; [l[i], l[j]] = [l[j], l[i]]; });
-  const blank: Rule = kind === "filter" ? { chain: "forward", action: "accept" } : { chain: "srcnat", action: "masquerade" };
+  const blank: Rule = kind === "filter" ? { chain: "forward", action: "accept" } : kind === "nat" ? { chain: "srcnat", action: "masquerade" } : { chain: "prerouting", action: "mark-connection" };
   return (
     <div className="space-y-3">
+      {kind === "mangle" && <p className="text-sm text-ink-3">{t("مثل /ip firewall mangle در میکروتیک: علامت‌گذاری اتصال، بسته و مسیر (برای جدول‌های مسیریابی در صفحه‌ی مسیریابی)، تغییر DSCP، TTL و MSS. علامت‌ها را در فیلتر و NAT هم می‌شود شرط گذاشت.", "Like /ip firewall mangle in RouterOS: connection, packet and routing marks (routing tables are on the Routing page), DSCP, TTL and MSS changes. Filter and NAT rules can match the marks too.")}</p>}
       <div className="flex flex-wrap items-center gap-2">
         <div className="seg">
           {["all", ...chains].map((c) => <button key={c} aria-pressed={chain === c} onClick={() => setChain(c)}>{c === "all" ? t("همه", "all") : c}</button>)}
@@ -134,14 +154,23 @@ function PolicyBox() {
 
 function RuleEditor({ kind, init, isNew, onClose, onSave }: { kind: Kind; init: Rule; isNew: boolean; onClose: () => void; onSave: (r: Rule) => Promise<boolean> }) {
   const [r, setR] = useState<Rule>(init);
-  const { ifaces, lists, addrLists } = useNames();
+  const { ifaces, lists, addrLists, connMarks, packetMarks, tables } = useNames();
+  const [more, setMore] = useState(!!(r.connection_mark || r.packet_mark || r.routing_mark || r.dscp || r.tcp_flags || r.packet_size || r.src_address_type || r.dst_address_type || r.per_connection_classifier));
+  const pcc = (r.per_connection_classifier || "").match(/^([a-z-]+):(\d+)\/(\d+)$/);
+  const setPcc = (mode: string, every: string, rem: string) => set({ per_connection_classifier: mode ? `${mode}:${every || 2}/${rem || 0}` : undefined });
+  const flags = (r.tcp_flags || "").split(",").filter(Boolean);
+  const flagState = (f: string) => flags.includes(f) ? "set" : flags.includes("!" + f) ? "unset" : "";
+  const setFlag = (f: string, st: string) => { const rest = flags.filter((x) => x !== f && x !== "!" + f); if (st === "set") rest.push(f); if (st === "unset") rest.push("!" + f); set({ tcp_flags: rest.join(",") || undefined }); };
+  const markOpts = (names: string[]) => ["", "no-mark", ...names.flatMap((n) => [n, "!" + n])];
   const set = (p: Partial<Rule>) => setR((x) => ({ ...x, ...p }));
-  const chains = kind === "filter" ? ["input", "forward", "output"] : ["srcnat", "dstnat"];
-  const actions = kind === "filter" ? FILTER_ACTIONS : NAT_ACTIONS;
+  const chains = CHAINS[kind];
+  const actions = ACTIONS[kind];
   const states = (r.connection_state || "").split(",").filter(Boolean);
   const ports = ["tcp", "udp"].includes(r.protocol || "");
   const save = async () => {
-    const clean: Rule = JSON.parse(JSON.stringify(r, (_, v) => (v === "" || v === false ? undefined : v)));
+    const clean: Rule = JSON.parse(JSON.stringify(r, (k, v) => (v === "" || (v === false && k !== "passthrough") ? undefined : v)));
+    if (!(clean.action.startsWith("mark-") || clean.action.startsWith("change-"))) delete clean.passthrough;
+    for (const [a, f] of [["mark-connection", "new_connection_mark"], ["mark-packet", "new_packet_mark"], ["mark-routing", "new_routing_mark"], ["change-dscp", "new_dscp"], ["change-ttl", "new_ttl"], ["change-mss", "new_mss"]] as const) if (clean.action !== a) delete clean[f];
     if (await onSave(clean)) onClose();
   };
   const ifSel = (v: string | undefined, on: (x: string) => void) => <Select ltr value={v} onChange={on} options={["", ...ifaces]} />;
@@ -182,6 +211,49 @@ function RuleEditor({ kind, init, isNew, onClose, onSave }: { kind: Kind; init: 
         </Field>
         <Field label="Connection NAT state"><Select ltr value={r.connection_nat_state} onChange={(v) => set({ connection_nat_state: v })} options={["", "dstnat", "!dstnat", "srcnat", "!srcnat"]} /></Field>
 
+        <div className="sm:col-span-3">
+          <button type="button" className="btn btn-sm" onClick={() => setMore(!more)}><Icon name={more ? "up" : "down"} className="size-4" />{t("شرط‌های بیشتر (علامت‌ها، DSCP، PCC …)", "More matchers (marks, DSCP, PCC …)")}</button>
+        </div>
+        {more && <>
+          <Field label="Connection mark" hint={t("نام، no-mark یا !نام", "name, no-mark or !name")}><MarkInput value={r.connection_mark} options={markOpts(connMarks)} onChange={(v) => set({ connection_mark: v })} /></Field>
+          <Field label="Packet mark"><MarkInput value={r.packet_mark} options={markOpts(packetMarks)} onChange={(v) => set({ packet_mark: v })} /></Field>
+          <Field label="Routing mark"><Select ltr value={r.routing_mark} onChange={(v) => set({ routing_mark: v })} options={markOpts(tables)} /></Field>
+          <Field label="Src address type"><Select ltr value={r.src_address_type} onChange={(v) => set({ src_address_type: v })} options={["", "local", "!local", "unicast", "broadcast", "multicast", "!multicast"]} /></Field>
+          <Field label="Dst address type" hint={t("!local = مقصد خود روتر نیست", "!local = not to the router itself")}><Select ltr value={r.dst_address_type} onChange={(v) => set({ dst_address_type: v })} options={["", "local", "!local", "unicast", "broadcast", "multicast", "!multicast"]} /></Field>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="DSCP" hint="0-63"><TextInput value={r.dscp} onChange={(v) => set({ dscp: v })} /></Field>
+            <Field label="Packet size" hint="0-500"><TextInput value={r.packet_size} onChange={(v) => set({ packet_size: v })} /></Field>
+          </div>
+          <Field label={t("PCC (تقسیم اتصال‌ها)", "PCC (per connection classifier)")} className="sm:col-span-2" hint={t("مثلاً both-addresses، تقسیم بر ۲، باقیمانده‌ی ۰ — برای تقسیم بار بین چند اینترنت", "e.g. both-addresses, every 2, remainder 0 — to share load over several uplinks")}>
+            <div className="grid grid-cols-[2fr_1fr_1fr] gap-2">
+              <Select ltr value={pcc?.[1] || ""} onChange={(v) => setPcc(v, pcc?.[2] || "2", pcc?.[3] || "0")} options={["", ...PCC_MODES]} />
+              <TextInput type="number" value={pcc?.[2]} placeholder="every" disabled={!pcc} onChange={(v) => setPcc(pcc![1], v, pcc![3])} />
+              <TextInput type="number" value={pcc?.[3]} placeholder="remainder" disabled={!pcc} onChange={(v) => setPcc(pcc![1], pcc![2], v)} />
+            </div>
+          </Field>
+          {r.protocol === "tcp" && <Field label="TCP flags" className="sm:col-span-3">
+            <div className="flex flex-wrap gap-2">
+              {TCP_FLAGS.map((f) => (
+                <label key={f} className="flex items-center gap-1 rounded-md bg-surface-2 px-2 py-1 text-xs"><Ltr>{f}</Ltr>
+                  <select className="input !w-auto !py-0.5 text-xs" value={flagState(f)} onChange={(e) => setFlag(f, e.target.value)}>
+                    <option value="">—</option><option value="set">{t("روشن", "set")}</option><option value="unset">{t("خاموش", "not set")}</option>
+                  </select>
+                </label>
+              ))}
+            </div>
+          </Field>}
+        </>}
+
+        {r.action === "mark-connection" && <Field label="New connection mark"><MarkInput value={r.new_connection_mark} options={["", ...connMarks]} onChange={(v) => set({ new_connection_mark: v })} /></Field>}
+        {r.action === "mark-packet" && <Field label="New packet mark"><MarkInput value={r.new_packet_mark} options={["", ...packetMarks]} onChange={(v) => set({ new_packet_mark: v })} /></Field>}
+        {r.action === "mark-routing" && <Field label="New routing mark" hint={tables.length ? t("جدول مسیریابی", "routing table") : t("اول در صفحه‌ی مسیریابی یک جدول بسازید", "add a routing table on the Routing page first")}><Select ltr value={r.new_routing_mark} onChange={(v) => set({ new_routing_mark: v })} options={["", ...tables]} /></Field>}
+        {r.action === "change-dscp" && <Field label="New DSCP" hint="0-63 (46 = EF)"><TextInput type="number" value={r.new_dscp} onChange={(v) => set({ new_dscp: v === "" ? undefined : Number(v) })} /></Field>}
+        {r.action === "change-ttl" && <Field label="New TTL" hint="1-255"><TextInput type="number" value={r.new_ttl} onChange={(v) => set({ new_ttl: v === "" ? undefined : Number(v) })} /></Field>}
+        {r.action === "change-mss" && <Field label="New MSS" hint={t("عدد یا clamp-to-pmtu؛ پروتکل باید tcp باشد", "a size or clamp-to-pmtu; protocol must be tcp")}><MarkInput value={r.new_mss} options={["", "clamp-to-pmtu", "1360", "1400", "1452"]} onChange={(v) => set({ new_mss: v })} /></Field>}
+        {(r.action.startsWith("mark-") || r.action.startsWith("change-")) && <div className="flex items-end pb-2">
+          <Check label="Passthrough" hint={t("بعد از این قانون، قانون‌های بعدی هم بررسی شوند", "go on with the next rules after this one")} checked={r.passthrough !== false} onChange={(v) => set({ passthrough: v ? undefined : false })} />
+        </div>}
+
         {["src-nat", "dst-nat"].includes(r.action) && <Field label="To address"><TextInput value={r.to_address} onChange={(v) => set({ to_address: v })} /></Field>}
         {["src-nat", "dst-nat", "redirect", "masquerade"].includes(r.action) && <Field label="To port"><TextInput value={r.to_port} onChange={(v) => set({ to_port: v })} /></Field>}
         {r.action.startsWith("add-") && <>
@@ -195,6 +267,15 @@ function RuleEditor({ kind, init, isNew, onClose, onSave }: { kind: Kind; init: 
       </div>
     </Modal>
   );
+}
+
+// MarkInput is a text box with suggestions: new names can be typed.
+function MarkInput({ value, options, onChange }: { value?: string; options: string[]; onChange: (v: string) => void }) {
+  const id = "dl-" + options.join("|").replace(/[^a-z0-9]/gi, "").slice(0, 40) + options.length;
+  return <>
+    <input className="input ltr text-left" dir="ltr" list={id} value={value ?? ""} onChange={(e) => onChange(e.target.value.trim())} />
+    <datalist id={id}>{options.filter(Boolean).map((o) => <option key={o} value={o} />)}</datalist>
+  </>;
 }
 
 function AddressLists() {

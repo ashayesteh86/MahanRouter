@@ -261,6 +261,51 @@ Interface lists work like RouterOS: firewall and NAT rules use **WAN** and
 
 ![Firewall](images/firewall.png)
 
+### Mangle and routing tables
+
+The **Mangle** tab works like `/ip firewall mangle` in RouterOS:
+
+- **Marks:**
+  - `mark-connection` marks the whole connection.
+  - `mark-packet` marks single packets (for example for queues, or to match them in filter rules).
+  - `mark-routing` sends packets to a routing table.
+- **Changes:**
+  - `change-dscp` sets the DSCP value (46 = EF, for voice).
+  - `change-ttl` sets the TTL.
+  - `change-mss` sets the TCP MSS, to a size or `clamp-to-pmtu`.
+- **Passthrough** is on by default: the next rules are checked too. Turn it off to stop the chain after this rule.
+- **Matchers:** under "More matchers", a rule can match:
+  - connection, packet and routing marks (`no-mark`, `!name`);
+  - DSCP;
+  - TCP flags;
+  - packet size;
+  - address type (`!local` = not to the router itself);
+  - PCC (per connection classifier).
+
+  Filter and NAT rules can match the marks too.
+
+Routing tables live on the **Routing** page. Add a table (for example
+`isp2`), then a static route with that table (for example `0.0.0.0/0` via
+the second ISP's gateway).
+
+A packet with a routing mark looks up its route in this order:
+1. the main table without its default route, so LAN and other specific routes still win;
+2. its own table;
+3. the main table.
+
+**Example: two internet connections, half the connections on each.**
+
+1. `prerouting`, `mark-connection`, in-interface-list `LAN`,
+   dst-address-type `!local`, connection-state `new`, connection-mark
+   `no-mark`, PCC `both-addresses:2/1`, new connection mark `via-isp2`.
+2. `prerouting`, `mark-routing`, in-interface-list `LAN`, connection-mark
+   `via-isp2`, new routing mark `isp2`, passthrough off.
+3. A `srcnat` `masquerade` rule for each WAN (out-interface-list `WAN` covers both).
+
+For the router's own traffic, use chain `output` with `mark-routing`.
+
+![Mangle](images/firewall-mangle.png)
+
 ## 11. VPN
 
 The **VPN** page has nine tabs. WireGuard, Rozaneh, V2Ray, SSTP / L2TP /

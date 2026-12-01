@@ -18,6 +18,11 @@ config, Git history with commit-confirm, and a Persian/English web panel.
 - **Firewall and NAT:** nftables with RouterOS-style chains and matchers,
   address lists (static and dynamic with timeout), port forwarding, and live
   hit counters.
+- **Mangle:** like `/ip firewall mangle`: connection, packet and routing
+  marks, PCC (per connection classifier) for sharing load over several
+  uplinks, DSCP, TTL and TCP MSS changes, and matchers for marks, DSCP, TCP
+  flags, packet size and address type. Routing marks send traffic to named
+  routing tables (`/routing table`) that hold their own static routes.
 - **Services:** DHCP server (Kea) with reservations, DNS cache (Unbound),
   NTP (chrony), static routes, and OSPF/BGP (FRR).
 - **VPN:**
@@ -60,6 +65,7 @@ config, Git history with commit-confirm, and a Persian/English web panel.
 | ![SSTP / L2TP / PPTP](docs/images/vpn-ppp.png) | ![GRE / IPIP / EoIP](docs/images/vpn-tunnels.png) |
 | ![SSH tunnel](docs/images/vpn-ssh.png) | ![DHCP](docs/images/dhcp.png) |
 | ![IPsec site-to-site](docs/images/vpn-ipsec.png) | ![Changes](docs/images/changes.png) |
+| ![Mangle](docs/images/firewall-mangle.png) | ![Routing tables](docs/images/routing-tables.png) |
 
 > **Status:** early (0.7.0). The ISO is tested on VMware and in QEMU (BIOS and
 > UEFI), not yet on physical hardware; the arm64 ISO is tested in QEMU only.
@@ -97,8 +103,18 @@ config, Git history with commit-confirm, and a Persian/English web panel.
   a service fails, the previous files are put back.
 - **RouterOS-style model:** interface names like `ether1`, interface lists
   (`WAN`/`LAN`), address lists (static and dynamic with timeout), filter
-  chains `input`/`forward`/`output`, NAT chains `srcnat`/`dstnat`,
+  chains `input`/`forward`/`output`, NAT chains `srcnat`/`dstnat`, mangle
+  chains `prerouting`/`input`/`forward`/`output`/`postrouting`,
   `connection_state`, `connection_nat_state`, and per-rule counters.
+- **Marks:** the connection mark is the conntrack mark (its number comes
+  from a hash of the name, so it survives other changes). The 32-bit packet
+  mark is shared: bits 0-11 packet mark, bits 12-19 routing mark (table
+  3000+n, with `ip rule` priority 9000+), bits 20-31 policy routes. A
+  routing-marked packet first tries the main table without its default
+  route, so LAN and other specific routes still win, then its own table,
+  then main. User mangle chains run at priority `mangle - 1`, before the
+  policy route chains; the `output` chain is a `route` chain, so a new
+  routing mark re-routes the router's own traffic.
 - **The agent owns only its own nftables table** (`inet mahan`). Docker and
   other tables are left alone.
 
@@ -185,10 +201,10 @@ factory default does not let the WAN reach it.
 - **Pages:**
   - Dashboard: CPU, memory, traffic per port, services
   - Interfaces: VLAN, bridge, bond, PPPoE, WireGuard, interface lists
-  - Firewall filter/NAT with counters and address lists
+  - Firewall filter/NAT/mangle with counters and address lists
   - DHCP: pools, reservations and current leases
   - DNS
-  - Static routes, with the live routing table
+  - Static routes and routing tables, with the live routing table
   - VPN:
     - WireGuard: servers with QR client configs, site-to-site peers, live
       handshake and traffic

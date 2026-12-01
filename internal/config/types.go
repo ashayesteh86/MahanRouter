@@ -15,6 +15,7 @@ type Config struct {
 	Interfaces     []Interface         `yaml:"interfaces" json:"interfaces"`
 	InterfaceLists map[string][]string `yaml:"interface_lists,omitempty" json:"interface_lists,omitempty"`
 	Routes         []StaticRoute       `yaml:"routes,omitempty" json:"routes,omitempty"`
+	RoutingTables  []RoutingTable      `yaml:"routing_tables,omitempty" json:"routing_tables,omitempty"`
 	Routing        Routing             `yaml:"routing,omitempty" json:"routing,omitempty"`
 	Firewall       Firewall            `yaml:"firewall,omitempty" json:"firewall,omitempty"`
 	DHCPServers    []DHCPServer        `yaml:"dhcp_servers,omitempty" json:"dhcp_servers,omitempty"`
@@ -241,8 +242,11 @@ type StaticRoute struct {
 	Interface   string `yaml:"interface,omitempty" json:"interface,omitempty"`
 	Distance    int    `yaml:"distance,omitempty" json:"distance,omitempty"`
 	Blackhole   bool   `yaml:"blackhole,omitempty" json:"blackhole,omitempty"`
-	Comment     string `yaml:"comment,omitempty" json:"comment,omitempty"`
-	Disabled    bool   `yaml:"disabled,omitempty" json:"disabled,omitempty"`
+	// RoutingTable puts the route in a named table (routing_tables) that
+	// mangle mark-routing rules send packets to; empty = main.
+	RoutingTable string `yaml:"routing_table,omitempty" json:"routing_table,omitempty"`
+	Comment      string `yaml:"comment,omitempty" json:"comment,omitempty"`
+	Disabled     bool   `yaml:"disabled,omitempty" json:"disabled,omitempty"`
 }
 
 // Routing holds dynamic routing (FRRouting).
@@ -294,6 +298,8 @@ type Firewall struct {
 	} `yaml:"policy,omitempty" json:"policy,omitempty"`
 	Filter []Rule `yaml:"filter,omitempty" json:"filter,omitempty"`
 	NAT    []Rule `yaml:"nat,omitempty" json:"nat,omitempty"`
+	// Mangle: chains prerouting, input, forward, output, postrouting.
+	Mangle []Rule `yaml:"mangle,omitempty" json:"mangle,omitempty"`
 }
 
 // Rule actions.
@@ -308,6 +314,13 @@ const (
 	ActReturn     = "return"
 	ActAddSrcList = "add-src-to-address-list"
 	ActAddDstList = "add-dst-to-address-list"
+
+	ActMarkConnection = "mark-connection"
+	ActMarkPacket     = "mark-packet"
+	ActMarkRouting    = "mark-routing"
+	ActChangeDSCP     = "change-dscp"
+	ActChangeTTL      = "change-ttl"
+	ActChangeMSS      = "change-mss"
 )
 
 // Rule is one firewall filter or NAT rule. Empty fields match anything.
@@ -336,6 +349,35 @@ type Rule struct {
 	ConnectionState string `yaml:"connection_state,omitempty" json:"connection_state,omitempty"`
 	// ConnectionNATState: dstnat, !dstnat, srcnat, !srcnat (RouterOS connection-nat-state).
 	ConnectionNATState string `yaml:"connection_nat_state,omitempty" json:"connection_nat_state,omitempty"`
+
+	// Marks (RouterOS connection-mark, packet-mark, routing-mark): a name,
+	// "no-mark", or "!name".
+	ConnectionMark string `yaml:"connection_mark,omitempty" json:"connection_mark,omitempty"`
+	PacketMark     string `yaml:"packet_mark,omitempty" json:"packet_mark,omitempty"`
+	RoutingMark    string `yaml:"routing_mark,omitempty" json:"routing_mark,omitempty"`
+	// DSCP 0-63 ("!10" negates).
+	DSCP string `yaml:"dscp,omitempty" json:"dscp,omitempty"`
+	// TCPFlags: comma list of fin, syn, rst, psh, ack, urg, ece, cwr; "!" = not set.
+	TCPFlags string `yaml:"tcp_flags,omitempty" json:"tcp_flags,omitempty"`
+	// PacketSize: "1400" or "0-500" (IP packet length).
+	PacketSize string `yaml:"packet_size,omitempty" json:"packet_size,omitempty"`
+	// SrcAddressType / DstAddressType: local, unicast, broadcast, multicast ("!" negates).
+	SrcAddressType string `yaml:"src_address_type,omitempty" json:"src_address_type,omitempty"`
+	DstAddressType string `yaml:"dst_address_type,omitempty" json:"dst_address_type,omitempty"`
+	// PerConnectionClassifier, like RouterOS PCC: "both-addresses:2/0".
+	PerConnectionClassifier string `yaml:"per_connection_classifier,omitempty" json:"per_connection_classifier,omitempty"`
+
+	// Mangle action arguments.
+	NewConnectionMark string `yaml:"new_connection_mark,omitempty" json:"new_connection_mark,omitempty"`
+	NewPacketMark     string `yaml:"new_packet_mark,omitempty" json:"new_packet_mark,omitempty"`
+	NewRoutingMark    string `yaml:"new_routing_mark,omitempty" json:"new_routing_mark,omitempty"`
+	NewDSCP           *int   `yaml:"new_dscp,omitempty" json:"new_dscp,omitempty"`
+	NewTTL            int    `yaml:"new_ttl,omitempty" json:"new_ttl,omitempty"`
+	// NewMSS: a size (e.g. 1360) or "clamp-to-pmtu".
+	NewMSS string `yaml:"new_mss,omitempty" json:"new_mss,omitempty"`
+	// Passthrough: after a mangle action, go on with the next rule
+	// (default yes, like RouterOS); false stops this chain.
+	Passthrough *bool `yaml:"passthrough,omitempty" json:"passthrough,omitempty"`
 
 	// NAT targets.
 	ToAddress string `yaml:"to_address,omitempty" json:"to_address,omitempty"`

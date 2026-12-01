@@ -164,6 +164,9 @@ func renderNetwork(c *config.Config, b Bundle) error {
 			if r.Distance > 0 {
 				w.kv("Metric", r.Distance)
 			}
+			if t := routeTable(c, r); t != "" {
+				w.kv("Table", t)
+			}
 		}
 		policyRoutesFor(c, ifc.Name, &w)
 		if ifc.Shaping != nil {
@@ -178,7 +181,8 @@ func renderNetwork(c *config.Config, b Bundle) error {
 	lo.kv("Name", "lo")
 	lo.section("Link")
 	lo.kv("RequiredForOnline", "no")
-	if policyLo(c, &lo) || len(blackholes) > 0 {
+	pol := policyLo(c, &lo)
+	if routingTableRules(c, &lo) || pol || len(blackholes) > 0 {
 		w := &lo
 		for _, r := range blackholes {
 			w.section("Route")
@@ -186,6 +190,9 @@ func renderNetwork(c *config.Config, b Bundle) error {
 			w.kv("Type", "blackhole")
 			if r.Distance > 0 {
 				w.kv("Metric", r.Distance)
+			}
+			if t := routeTable(c, r); t != "" {
+				w.kv("Table", t)
 			}
 		}
 		b.add(networkPath("lo-routes"), CompNetwork, 0o644, w.String())

@@ -10,6 +10,8 @@
 | Routing | static routes (gateway/interface/blackhole/metric); OSPFv2 and BGP via FRR | `frr.conf` accepted by FRR 9.1 `vtysh -C`; no live adjacency test |
 | Firewall | input/forward/output with policy, address lists (v4+v6, static+dynamic with timeout), interface lists, conn state, NAT state, ports, log, counters | `nft -c` + live traffic in the netns lab |
 | NAT | masquerade, src-nat, dst-nat (port forward), redirect | netns lab |
+| Mangle | prerouting/input/forward/output/postrouting; mark-connection, mark-packet, mark-routing (passthrough), change-dscp, change-ttl, change-mss (size or clamp-to-pmtu), accept/drop/return/add-to-list; matchers connection/packet/routing mark (incl. no-mark, !name), DSCP, TCP flags, packet size, src/dst address type, PCC; marks also usable in filter/NAT | render tests + `nft -c` (nft 1.0.9); netns lab with two ISPs: PCC both-addresses-and-ports:2 split 20 connections 10/10, a port always via ISP 2, the router's own traffic re-routed by an output rule, DSCP 46 and MSS 1300 seen on the wire. Not in hosted mode |
+| Routing tables | named tables (`routing_tables`), static routes with `routing_table`, ip rules per table | same netns lab |
 | QoS | CAKE egress shaping per interface | render test only |
 | DHCP server | Kea, pools, static leases, gateway/DNS/domain options | `kea-dhcp4 -t` |
 | DNS | Unbound forwarder/cache, static hosts, access control | `unbound-checkconf` |

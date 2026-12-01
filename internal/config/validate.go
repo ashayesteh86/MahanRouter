@@ -53,9 +53,11 @@ func Validate(c *Config) error {
 		names[PPPServerIf] = &Interface{Name: PPPServerIf, Type: "ppp_server"}
 	}
 	v.interfaceLists(names)
+	v.routingTables()
 	v.routes(names)
 	v.routing()
 	v.firewall(names)
+	v.mangle(names)
 	v.dhcp(names)
 	v.dns(names)
 	v.ntp()
@@ -331,6 +333,11 @@ func (v *validator) routes(names map[string]*Interface) {
 		if r.Distance < 0 || r.Distance > 255 {
 			v.add("%s: distance must be 0-255", p)
 		}
+		if r.RoutingTable != "" && r.RoutingTable != "main" {
+			if _, ok := v.c.TableNames()[r.RoutingTable]; !ok {
+				v.add("%s: routing table %q does not exist", p, r.RoutingTable)
+			}
+		}
 	}
 }
 
@@ -471,6 +478,7 @@ func (v *validator) firewall(names map[string]*Interface) {
 }
 
 func (v *validator) rule(p string, r Rule, names map[string]*Interface) {
+	v.ruleExtras(p, r)
 	for _, n := range []string{r.InInterface, r.OutInterface} {
 		if n != "" && strings.TrimPrefix(n, "!") != "lo" {
 			if _, ok := names[strings.TrimPrefix(n, "!")]; !ok {

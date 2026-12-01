@@ -57,7 +57,7 @@ func (c *Config) Interface(name string) *Interface {
 // DynamicLists returns address lists that rules add entries to at runtime.
 func (f Firewall) DynamicLists() map[string]bool {
 	out := map[string]bool{}
-	for _, r := range f.Filter {
+	for _, r := range append(append([]Rule{}, f.Filter...), f.Mangle...) {
 		if (r.Action == ActAddSrcList || r.Action == ActAddDstList) && r.AddressList != "" {
 			out[r.AddressList] = true
 		}

@@ -102,6 +102,11 @@ export function useNames() {
   const ifaces = (cfg?.interfaces || []).map((i) => i.name);
   const lists = Object.keys(cfg?.interface_lists || {});
   const addrLists = Object.keys(cfg?.firewall?.address_lists || {});
-  const dynLists = [...new Set([...(cfg?.firewall?.filter || []), ...(cfg?.firewall?.nat || [])].map((r) => r.address_list).filter(Boolean) as string[])];
-  return { ifaces, lists, addrLists: [...new Set([...addrLists, ...dynLists])] };
+  const dynLists = [...new Set([...(cfg?.firewall?.filter || []), ...(cfg?.firewall?.nat || []), ...(cfg?.firewall?.mangle || [])].map((r) => r.address_list).filter(Boolean) as string[])];
+  const all = [...(cfg?.firewall?.filter || []), ...(cfg?.firewall?.nat || []), ...(cfg?.firewall?.mangle || [])];
+  const uniq = (xs: (string | undefined)[]) => [...new Set(xs.map((x) => (x || "").replace(/^!/, "")).filter((x) => x && x !== "no-mark"))].sort();
+  const connMarks = uniq(all.flatMap((r) => [r.connection_mark, r.new_connection_mark]));
+  const packetMarks = uniq(all.flatMap((r) => [r.packet_mark, r.new_packet_mark]));
+  const tables = (cfg?.routing_tables || []).map((x) => x.name);
+  return { ifaces, lists, addrLists: [...new Set([...addrLists, ...dynLists])], connMarks, packetMarks, tables };
 }

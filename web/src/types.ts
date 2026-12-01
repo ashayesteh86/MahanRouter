@@ -6,6 +6,7 @@ export interface Config {
   interfaces: Iface[];
   interface_lists?: Record<string, string[]>;
   routes?: StaticRoute[];
+  routing_tables?: { name: string; comment?: string }[];
   routing?: any;
   firewall?: Firewall;
   dhcp_servers?: DHCPServer[];
@@ -122,6 +123,7 @@ export interface StaticRoute {
   interface?: string;
   distance?: number;
   blackhole?: boolean;
+  routing_table?: string;
   comment?: string;
   disabled?: boolean;
 }
@@ -149,6 +151,22 @@ export interface Rule {
   to_port?: string;
   address_list?: string;
   address_list_timeout?: string;
+  connection_mark?: string;
+  packet_mark?: string;
+  routing_mark?: string;
+  dscp?: string;
+  tcp_flags?: string;
+  packet_size?: string;
+  src_address_type?: string;
+  dst_address_type?: string;
+  per_connection_classifier?: string;
+  new_connection_mark?: string;
+  new_packet_mark?: string;
+  new_routing_mark?: string;
+  new_dscp?: number;
+  new_ttl?: number;
+  new_mss?: string;
+  passthrough?: boolean;
 }
 
 export interface Firewall {
@@ -156,6 +174,7 @@ export interface Firewall {
   policy?: { input?: string; forward?: string; output?: string };
   filter?: Rule[];
   nat?: Rule[];
+  mangle?: Rule[];
 }
 
 export interface DHCPServer {

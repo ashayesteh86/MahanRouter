@@ -59,6 +59,13 @@ func Nftables(c *config.Config) (string, error) {
 		}
 	}
 
+	mk, err := newMarks(c)
+	if err != nil {
+		return "", err
+	}
+	if err := mangleChains(c, mk, &w); err != nil {
+		return "", err
+	}
 	nftPolicy(c, &w)
 
 	pol := func(p string) string {
@@ -87,7 +94,7 @@ func Nftables(c *config.Config) (string, error) {
 			if r.Chain != ch.name || r.Disabled {
 				continue
 			}
-			lines, err := nftRule(c, r, RuleTag(kind, i))
+			lines, err := nftRule(c, mk, r, RuleTag(kind, i))
 			if err != nil {
 				return "", fmt.Errorf("firewall %s rule %d: %w", ch.name, i, err)
 			}
@@ -251,16 +258,16 @@ func ruleFamily(r config.Rule) string {
 
 // nftRule renders one rule. A rule that references address lists without
 // fixing the IP family becomes two nft rules (IPv4 set and IPv6 set).
-func nftRule(c *config.Config, r config.Rule, tag string) ([]string, error) {
+func nftRule(c *config.Config, mk *marks, r config.Rule, tag string) ([]string, error) {
 	fam := ruleFamily(r)
 	usesLists := r.SrcAddressList != "" || r.DstAddressList != "" || r.Action == config.ActAddSrcList || r.Action == config.ActAddDstList
 	fams := []string{fam}
-	if fam == "" && usesLists {
+	if fam == "" && (usesLists || needsFamily(r)) {
 		fams = []string{"ip", "ip6"}
 	}
 	var out []string
 	for _, f := range fams {
-		l, err := nftRuleFamily(c, r, tag, f)
+		l, err := nftRuleFamily(c, mk, r, tag, f)
 		if err != nil {
 			return nil, err
 		}
@@ -269,7 +276,7 @@ func nftRule(c *config.Config, r config.Rule, tag string) ([]string, error) {
 	return out, nil
 }
 
-func nftRuleFamily(c *config.Config, r config.Rule, tag, fam string) (string, error) {
+func nftRuleFamily(c *config.Config, mk *marks, r config.Rule, tag, fam string) (string, error) {
 	var m []string
 	add := func(s string, a ...any) { m = append(m, fmt.Sprintf(s, a...)) }
 
@@ -288,8 +295,9 @@ func nftRuleFamily(c *config.Config, r config.Rule, tag, fam string) (string, er
 		members := c.InterfaceLists[n]
 		if len(members) == 0 {
 			// Empty list: a positive match never matches, a negated one always does.
+			// (An interface name has at most 15 characters, or newer nft refuses it.)
 			if !ng {
-				add("%s %s", key, quote("mahan-empty-list"))
+				add("%s %s", key, quote("mahan-empty"))
 			}
 			return
 		}
@@ -367,6 +375,10 @@ func nftRuleFamily(c *config.Config, r config.Rule, tag, fam string) (string, er
 			add("ct status & %s == %s", natBit(v), natBit(v))
 		}
 	}
+	m = append(m, mk.matches(r, fam)...)
+	if r.Action == config.ActChangeMSS && r.TCPFlags == "" {
+		add("tcp flags & (syn | rst) == syn")
+	}
 	add("counter")
 	if r.Log {
 		prefix := "mr " + tag + " "
@@ -379,53 +391,57 @@ func nftRuleFamily(c *config.Config, r config.Rule, tag, fam string) (string, er
 		add("log prefix %s", quote(prefix))
 	}
 
-	switch r.Action {
-	case config.ActAccept, config.ActDrop, config.ActReturn:
-		add("%s", r.Action)
-	case config.ActReject:
-		if r.Protocol == "tcp" {
-			add("reject with tcp reset")
-		} else {
-			add("reject")
-		}
-	case config.ActMasquerade:
-		if r.ToPort != "" {
-			add("masquerade to :%s", r.ToPort)
-		} else {
-			add("masquerade")
-		}
-	case config.ActSrcNAT, config.ActDstNAT:
-		verb := "snat"
-		if r.Action == config.ActDstNAT {
-			verb = "dnat"
-		}
-		target := r.ToAddress
-		tf := "ip"
-		if strings.Contains(target, ":") {
-			tf = "ip6"
-			if r.ToPort != "" {
-				target = "[" + target + "]"
+	if a, ok := mk.action(r, fam); ok {
+		add("%s", a)
+	} else {
+		switch r.Action {
+		case config.ActAccept, config.ActDrop, config.ActReturn:
+			add("%s", r.Action)
+		case config.ActReject:
+			if r.Protocol == "tcp" {
+				add("reject with tcp reset")
+			} else {
+				add("reject")
 			}
+		case config.ActMasquerade:
+			if r.ToPort != "" {
+				add("masquerade to :%s", r.ToPort)
+			} else {
+				add("masquerade")
+			}
+		case config.ActSrcNAT, config.ActDstNAT:
+			verb := "snat"
+			if r.Action == config.ActDstNAT {
+				verb = "dnat"
+			}
+			target := r.ToAddress
+			tf := "ip"
+			if strings.Contains(target, ":") {
+				tf = "ip6"
+				if r.ToPort != "" {
+					target = "[" + target + "]"
+				}
+			}
+			if r.ToPort != "" {
+				target += ":" + r.ToPort
+			}
+			add("%s %s to %s", verb, tf, target)
+		case config.ActRedirect:
+			add("redirect to :%s", r.ToPort)
+		case config.ActAddSrcList, config.ActAddDstList:
+			dir := "s"
+			if r.Action == config.ActAddDstList {
+				dir = "d"
+			}
+			timeout := ""
+			if r.AddressListTimeout != "" {
+				d, _ := time.ParseDuration(r.AddressListTimeout)
+				timeout = fmt.Sprintf(" timeout %ds", int(d.Seconds()))
+			}
+			add("add @al_%s_%s { %s %saddr%s }", setName(r.AddressList), suffix, fam, dir, timeout)
+		default:
+			return "", fmt.Errorf("unsupported action %q", r.Action)
 		}
-		if r.ToPort != "" {
-			target += ":" + r.ToPort
-		}
-		add("%s %s to %s", verb, tf, target)
-	case config.ActRedirect:
-		add("redirect to :%s", r.ToPort)
-	case config.ActAddSrcList, config.ActAddDstList:
-		dir := "s"
-		if r.Action == config.ActAddDstList {
-			dir = "d"
-		}
-		timeout := ""
-		if r.AddressListTimeout != "" {
-			d, _ := time.ParseDuration(r.AddressListTimeout)
-			timeout = fmt.Sprintf(" timeout %ds", int(d.Seconds()))
-		}
-		add("add @al_%s_%s { %s %saddr%s }", setName(r.AddressList), suffix, fam, dir, timeout)
-	default:
-		return "", fmt.Errorf("unsupported action %q", r.Action)
 	}
 	comment := tag
 	if r.Comment != "" {

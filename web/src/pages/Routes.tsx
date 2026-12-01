@@ -24,13 +24,14 @@ export default function RoutesPage() {
           <table className="w-full text-sm">
             <thead className="bg-surface-2 text-xs text-ink-3"><tr>
               <th className="px-4 py-2 text-start font-medium">{t("مقصد", "Destination")}</th><th className="px-4 py-2 text-start font-medium">{t("گیت‌وی / اینترفیس", "Gateway / interface")}</th>
-              <th className="px-4 py-2 text-start font-medium">{t("فاصله", "Distance")}</th><th className="px-4 py-2 text-start font-medium">{t("توضیح", "Comment")}</th><th className="px-4 py-2" />
+              <th className="px-4 py-2 text-start font-medium">{t("جدول", "Table")}</th><th className="px-4 py-2 text-start font-medium">{t("فاصله", "Distance")}</th><th className="px-4 py-2 text-start font-medium">{t("توضیح", "Comment")}</th><th className="px-4 py-2" />
             </tr></thead>
             <tbody className="divide-y divide-line">
               {routes.map((r, i) => (
                 <tr key={i} className={r.disabled ? "opacity-50" : ""}>
                   <td className="px-4 py-2"><Ltr className="mono text-xs">{r.dst}</Ltr></td>
                   <td className="px-4 py-2">{r.blackhole ? <Chip tone="talk">blackhole</Chip> : <Ltr className="mono text-xs">{[r.gateway, r.interface].filter(Boolean).join(" via ")}</Ltr>}</td>
+                  <td className="px-4 py-2 text-xs"><Ltr>{r.routing_table || "main"}</Ltr></td>
                   <td className="px-4 py-2 text-xs"><Ltr>{r.distance || 1}</Ltr></td>
                   <td className="px-4 py-2 text-xs text-ink-2">{r.comment}</td>
                   <td className="whitespace-nowrap px-4 py-2 text-end">
@@ -43,6 +44,7 @@ export default function RoutesPage() {
           </table>
         )}
       </div>
+      <RoutingTables />
       <div className="card overflow-x-auto">
         <div className="border-b border-line px-5 py-3.5"><h2 className="card-title">{t("جدول مسیریابی فعلی (IPv4)", "Current routing table (IPv4)")}</h2></div>
         <table className="w-full text-sm">
@@ -71,7 +73,7 @@ export default function RoutesPage() {
 
 function RouteEditor({ init, isNew, onClose, onSave }: { init: StaticRoute; isNew: boolean; onClose: () => void; onSave: (r: StaticRoute) => Promise<boolean> }) {
   const [r, setR] = useState(init);
-  const { ifaces } = useNames();
+  const { ifaces, tables } = useNames();
   const set = (p: Partial<StaticRoute>) => setR((x) => ({ ...x, ...p }));
   const save = async () => { if (await onSave(JSON.parse(JSON.stringify(r, (_, v) => (v === "" || v === false ? undefined : v))))) onClose(); };
   return (
@@ -85,11 +87,44 @@ function RouteEditor({ init, isNew, onClose, onSave }: { init: StaticRoute; isNe
           <Field label={t("اینترفیس", "Interface")}><Select ltr value={r.interface} onChange={(v) => set({ interface: v })} options={["", ...ifaces]} /></Field>
         </div>}
         <div className="grid grid-cols-2 gap-4">
+          <Field label={t("جدول مسیریابی", "Routing table")} hint={t("برای mark-routing در Mangle", "for mark-routing in Mangle")}><Select ltr value={r.routing_table || "main"} onChange={(v) => set({ routing_table: v === "main" ? undefined : v })} options={["main", ...tables]} /></Field>
+          <div />
           <Field label={t("فاصله (distance)", "Distance")}><TextInput type="number" value={r.distance} placeholder="1" onChange={(v) => set({ distance: v ? Number(v) : undefined })} /></Field>
           <Field label={t("توضیح", "Comment")}><TextInput ltr={false} value={r.comment} onChange={(v) => set({ comment: v })} /></Field>
         </div>
         <Check label={t("غیرفعال", "Disabled")} checked={!!r.disabled} onChange={(v) => set({ disabled: v })} />
       </div>
     </Modal>
+  );
+}
+
+// RoutingTables: named tables like RouterOS /routing table. Mangle
+// mark-routing sends packets to one; a packet that finds no route there
+// uses the main table.
+function RoutingTables() {
+  const { cfg, edit } = useConfig();
+  const [name, setName] = useState("");
+  const tables = cfg?.routing_tables || [];
+  const used = (n: string) => (cfg?.routes || []).some((r) => r.routing_table === n) || [...(cfg?.firewall?.mangle || []), ...(cfg?.firewall?.filter || []), ...(cfg?.firewall?.nat || [])].some((r) => r.new_routing_mark === n || (r.routing_mark || "").replace(/^!/, "") === n);
+  return (
+    <div className="card">
+      <div className="border-b border-line px-5 py-3.5">
+        <h2 className="card-title">{t("جدول‌های مسیریابی", "Routing tables")}</h2>
+        <p className="mt-1 text-xs text-ink-3">{t("مثل /routing table در میکروتیک. قانون mark-routing در Mangle بسته‌ها را به این جدول‌ها می‌فرستد؛ اگر جدول مسیری برای مقصد نداشت، جدول main استفاده می‌شود. مسیرهای شبکه‌ی داخلی همیشه از main می‌آیند.", "Like /routing table in RouterOS. A mark-routing rule in Mangle sends packets to a table; when the table has no route for the destination, the main table is used. Routes to the local networks always come from main.")}</p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 p-4">
+        {tables.map((tb, i) => (
+          <span key={tb.name} className="flex items-center gap-1 rounded-md bg-surface-2 px-2 py-1 text-sm">
+            <Ltr>{tb.name}</Ltr>
+            <ConfirmButton className="icon-btn text-talk" question={used(tb.name) ? t(`جدول ${tb.name} هنوز در مسیرها یا قانون‌ها استفاده شده؛ اول آن‌ها را عوض کنید.`, `Table ${tb.name} is still used by routes or rules; change them first.`) : t(`جدول ${tb.name} حذف شود؟`, `Delete table ${tb.name}?`)}
+              onConfirm={() => { if (!used(tb.name)) edit((c) => { c.routing_tables!.splice(i, 1); if (!c.routing_tables!.length) c.routing_tables = undefined; }); }}><Icon name="trash" className="size-4" /></ConfirmButton>
+          </span>
+        ))}
+        <div className="flex gap-2">
+          <TextInput value={name} placeholder={t("نام جدول، مثل isp2", "table name, e.g. isp2")} onChange={(v) => setName(v.trim())} />
+          <button className="btn" disabled={!name || name === "main" || tables.some((x) => x.name === name)} onClick={() => { edit((c) => { c.routing_tables = [...(c.routing_tables || []), { name }]; }, t("ذخیره شد (هنوز اعمال نشده)", "Saved (not applied yet)")); setName(""); }}><Icon name="plus" className="size-4" />{t("افزودن", "Add")}</button>
+        </div>
+      </div>
+    </div>
   );
 }

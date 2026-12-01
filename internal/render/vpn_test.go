@@ -65,7 +65,7 @@ func TestRozanehRender(t *testing.T) {
 		t.Error("disabled peer rendered")
 	}
 	lo := b[networkPath("lo-routes")].Content
-	for _, want := range []string{"FirewallMark=0x10000", "SuppressPrefixLength=0", "Table=1000", "Type=unreachable"} {
+	for _, want := range []string{"FirewallMark=0x10000000/0xfff00000", "SuppressPrefixLength=0", "Table=1000", "Type=unreachable"} {
 		if !strings.Contains(lo, want) {
 			t.Errorf("lo network lacks %s:\n%s", want, lo)
 		}
@@ -78,7 +78,7 @@ func TestRozanehRender(t *testing.T) {
 		t.Error("networkd must not own the rozaneh server address")
 	}
 	nft := b[NftablesFile].Content
-	for _, want := range []string{"set pr_iran_v4", "chain policy_pre", "ip daddr != @pr_iran_v4 meta mark set 0x10000", `meta skuid "unbound"`, "type route hook output"} {
+	for _, want := range []string{"set pr_iran_v4", "chain policy_pre", "ip daddr != @pr_iran_v4 meta mark set meta mark | 0x10000000", `meta skuid "unbound"`, "type route hook output"} {
 		if !strings.Contains(nft, want) {
 			t.Errorf("nft lacks %q", want)
 		}
@@ -141,14 +141,14 @@ func TestV2RayRender(t *testing.T) {
 		t.Error("disabled user rendered")
 	}
 	lo := b[networkPath("lo-routes")].Content
-	if !strings.Contains(lo, "FirewallMark=0x20001") || !strings.Contains(lo, "Table=2001") {
+	if !strings.Contains(lo, "FirewallMark=0x20100000/0xfff00000") || !strings.Contains(lo, "Table=2001") {
 		t.Errorf("dns table rule missing:\n%s", lo)
 	}
 	if !strings.Contains(b[networkPath("v2r1")].Content, "Table=2001") {
 		t.Error("tunnel lacks dns table route")
 	}
 	nft := b[NftablesFile].Content
-	if !strings.Contains(nft, "meta mark set 0x20001") || !strings.Contains(nft, "ip saddr { 192.168.88.20 }") {
+	if !strings.Contains(nft, "meta mark set meta mark | 0x20100000") || !strings.Contains(nft, "ip saddr { 192.168.88.20 }") {
 		t.Error("nft policy for v2r1 missing")
 	}
 	checkTool(t, "nft", "-c", "-f", writeTemp(t, nft))

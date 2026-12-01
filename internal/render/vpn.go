@@ -151,13 +151,21 @@ var privateV4 = []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/
 // PolicyTable and PolicyMark are the routing table and packet mark of
 // policy route i.
 func PolicyTable(i int) int { return 1000 + i }
-func PolicyMark(i int) int  { return 0x10000 + i }
+func PolicyMark(i int) int  { return 0x10000000 + i<<20 }
 
 // PolicyDNSTable and PolicyDNSMark carry the router's own DNS through the
 // tunnel. They have no kill switch: while the tunnel is down, DNS must still
 // work so the tunnel program can resolve its server and reconnect.
 func PolicyDNSTable(i int) int { return 2000 + i }
-func PolicyDNSMark(i int) int  { return 0x20000 + i }
+func PolicyDNSMark(i int) int  { return 0x20000000 + i<<20 }
+
+// policyMarkMatch is the ip rule match of a policy mark: only the policy
+// bits, so a packet mark set by mangle does not hide it.
+func policyMarkMatch(v int) string { return fmt.Sprintf("0x%x/0x%x", v, PolicyMarkMask) }
+
+// noRouteMark: neither a policy route nor a mangle routing mark has
+// claimed the packet yet (a packet mark alone is fine).
+const noRouteMark = "meta mark & 0xfffff000 == 0x0"
 
 // activePolicies returns enabled policy routes with their index.
 func activePolicies(c *config.Config) map[int]config.PolicyRoute {
@@ -194,7 +202,7 @@ func policyLo(c *config.Config, w *ini) bool {
 			continue
 		}
 		any = true
-		mark := fmt.Sprintf("0x%x", PolicyMark(i))
+		mark := policyMarkMatch(PolicyMark(i))
 		// Routes more specific than a default (LAN, static, site-to-site)
 		// still win; only the default route is replaced.
 		w.section("RoutingPolicyRule")
@@ -208,7 +216,7 @@ func policyLo(c *config.Config, w *ini) bool {
 		w.kv("Priority", 10001+2*i)
 		if r.DNSViaTunnel {
 			w.section("RoutingPolicyRule")
-			w.kv("FirewallMark", fmt.Sprintf("0x%x", PolicyDNSMark(i)))
+			w.kv("FirewallMark", policyMarkMatch(PolicyDNSMark(i)))
 			w.kv("Table", PolicyDNSTable(i))
 			w.kv("Priority", 10500+i)
 		}
@@ -254,15 +262,15 @@ func nftPolicy(c *config.Config, w *strings.Builder) {
 		if r.From == config.PolicyFromDevices {
 			m = append(m, "ip saddr { "+strings.Join(r.Devices, ", ")+" }")
 		}
-		m = append(m, "ct direction original", "meta mark 0", "ip daddr != @pr_private_v4")
+		m = append(m, "ct direction original", noRouteMark, "ip daddr != @pr_private_v4")
 		if r.ExceptIran {
 			m = append(m, "ip daddr != @pr_iran_v4")
 		}
-		mark := fmt.Sprintf("meta mark set 0x%x", PolicyMark(i))
+		mark := fmt.Sprintf("meta mark set meta mark | 0x%x", PolicyMark(i))
 		pre = append(pre, strings.Join(m, " ")+" "+mark+" comment "+quote("policy "+r.Interface))
 		if r.DNSViaTunnel {
-			out = append(out, fmt.Sprintf("meta skuid %s meta mark 0 meta l4proto { tcp, udp } th dport 53 ip daddr != @pr_private_v4 meta mark set 0x%x comment %s",
-				quote("unbound"), PolicyDNSMark(i), quote("dns via "+r.Interface)))
+			out = append(out, fmt.Sprintf("meta skuid %s %s meta l4proto { tcp, udp } th dport 53 ip daddr != @pr_private_v4 meta mark set meta mark | 0x%x comment %s",
+				quote("unbound"), noRouteMark, PolicyDNSMark(i), quote("dns via "+r.Interface)))
 		}
 	}
 	w.WriteString("\tchain policy_pre {\n\t\ttype filter hook prerouting priority mangle; policy accept;\n")
@@ -295,7 +303,7 @@ func without(list []string, x string) []string {
 		}
 	}
 	if len(out) == 0 {
-		out = []string{"mahan-empty-list"}
+		out = []string{"mahan-empty"}
 	}
 	return out
 }
