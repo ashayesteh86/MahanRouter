@@ -46,7 +46,7 @@ For 64-bit ARM machines with UEFI there is a separate ISO (`-arm64.iso`), see be
 next to it:
 
 ```bash
-sha256sum -c mahan-router-0.7.0-amd64.iso.sha256
+sha256sum -c mahan-router-0.8.0-amd64.iso.sha256
 ```
 
 **Or build it yourself** on a Debian 12 or Ubuntu 22.04+ machine:
@@ -135,7 +135,7 @@ network device for the LAN on its own bridge (`vmbr1`, for example).
 Write the ISO to a USB stick:
 
 ```bash
-sudo dd if=mahan-router-0.7.0-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
+sudo dd if=mahan-router-0.8.0-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
 ```
 
 Boot from the stick. On a PC, ports are numbered in PCI order: the on-board

@@ -67,7 +67,7 @@ config, Git history with commit-confirm, and a Persian/English web panel.
 | ![IPsec site-to-site](docs/images/vpn-ipsec.png) | ![Changes](docs/images/changes.png) |
 | ![Mangle](docs/images/firewall-mangle.png) | ![Routing tables](docs/images/routing-tables.png) |
 
-> **Status:** early (0.7.0). The ISO is tested on VMware and in QEMU (BIOS and
+> **Status:** early (0.8.0). The ISO is tested on VMware and in QEMU (BIOS and
 > UEFI), not yet on physical hardware; the arm64 ISO is tested in QEMU only.
 > There are no per-IP queues and no A/B update yet. [docs/STATUS.md](docs/STATUS.md) lists what
 > is built and what is still missing. The design is in
