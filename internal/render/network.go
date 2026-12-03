@@ -66,6 +66,9 @@ func renderNetwork(c *config.Config, b Bundle) error {
 	}
 
 	for _, ifc := range c.Interfaces {
+		if ifc.Type == config.IfSystem {
+			continue // the host system manages it
+		}
 		// .link: rename the physical port to its configured name.
 		if ifc.Type == config.IfEthernet {
 			var w ini

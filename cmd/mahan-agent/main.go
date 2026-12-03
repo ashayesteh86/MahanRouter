@@ -7,12 +7,14 @@ import (
 	"crypto/tls"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -39,7 +41,25 @@ func main() {
 	panelUsers := flag.String("panel-users", "/etc/mahan-router/panel-users.json", "panel user file")
 	panelCert := flag.String("panel-cert", "/etc/mahan-router/panel.crt", "panel TLS certificate (self-signed one is created if missing)")
 	panelKey := flag.String("panel-key", "/etc/mahan-router/panel.key", "panel TLS key")
+	platform := flag.String("platform", "", "\"hosted\": run as an add-on on another firmware; only the firewall is managed, with iptables")
+	remove := flag.Bool("remove", false, "hosted mode: take our chains and sets out of the firewall and exit")
 	flag.Parse()
+	switch *platform {
+	case "":
+	case "hosted":
+		config.Hosted = true
+	default:
+		fmt.Fprintf(os.Stderr, "unknown platform %q\n", *platform)
+		os.Exit(2)
+	}
+	if *remove {
+		if !config.Hosted {
+			fmt.Fprintln(os.Stderr, "-remove needs -platform hosted")
+			os.Exit(2)
+		}
+		(&apply.Applier{}).RemoveHosted()
+		return
+	}
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	log.Info("mahan-agent starting", "version", version, "root", *root, "state", *stateDir)
@@ -56,6 +76,14 @@ func main() {
 		Log: log,
 	}
 	factory := func() *config.Config {
+		if config.Hosted {
+			h, _ := os.Hostname()
+			port := 0
+			if _, p, err := net.SplitHostPort(*panelListen); err == nil {
+				port, _ = strconv.Atoi(p)
+			}
+			return config.HostedDefault("/sys/class/net", h, port)
+		}
 		nics, err := config.DetectNICs("/sys/class/net")
 		if err != nil {
 			log.Warn("NIC detection failed", "err", err)
@@ -65,6 +93,18 @@ func main() {
 	if err := ag.Boot(factory); err != nil {
 		// Keep serving the API so the operator can fix the config.
 		log.Error("boot apply failed", "err", err)
+	}
+
+	if config.Hosted && !*noReload {
+		// The host firmware rebuilds its firewall now and then; keep our
+		// jumps first in its chains.
+		go func() {
+			for range time.Tick(20 * time.Second) {
+				if err := ag.Applier.EnsureHostedJumps(); err != nil {
+					log.Warn("hosted firewall jumps", "err", err)
+				}
+			}
+		}()
 	}
 
 	srv := &api.Server{Agent: ag, Version: version}
@@ -146,6 +186,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	<-ctx.Done()
+	if config.Hosted {
+		apply.HostedStop() // tunnel programs and policy routing go with the agent
+	}
 	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, s := range servers {

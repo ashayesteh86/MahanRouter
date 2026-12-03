@@ -16,6 +16,8 @@ export interface Config {
   v2ray_server?: V2RayServer;
   ppp_server?: PPPServer;
   ipsec?: { tunnels?: IPsecTunnel[] };
+  wifi?: WiFi;
+  cellular?: Cellular;
 }
 
 export interface IPsecTunnel {
@@ -200,3 +202,26 @@ export interface DNS {
 export interface Pending { revision: string; previous: string; deadline: string; seconds_left: number }
 export interface Status { revision: string; has_candidate: boolean; pending: Pending | null }
 export interface Revision { hash: string; short: string; author: string; time: string; message: string }
+
+export type WiFiSecurity = "open" | "wpa2" | "wpa-wpa2" | "wpa3" | "wpa2-wpa3";
+export interface WiFiRadio { band: "2g" | "5g"; disabled?: boolean; ssid: string; password?: string; security?: WiFiSecurity; hidden?: boolean; channel?: number }
+export interface WiFi { bridge?: string; radios: WiFiRadio[] }
+export interface WiFiRadioState extends WiFiRadio { interface: string; up: boolean; bridged?: string; clients: number }
+
+export interface Cellular {
+  data_off?: boolean; roaming?: boolean; network_mode?: string;
+  apn?: string; username?: string; password?: string; auth?: "none" | "pap" | "chap" | "pap-chap"; ip_type?: "ipv4" | "ipv6" | "ipv4v6"; pin?: string;
+}
+export interface CellularState {
+  available: boolean; sim: string; mcc_mnc?: string; home_operator?: string; operator?: string; registration: string; network?: string;
+  rssi_dbm?: number; rsrp_dbm?: number; bars: number; apn?: string; interface?: string; address?: string; mode_code?: string;
+  apn_network?: string; imei?: string; imsi?: string; iccid?: string; number?: string; modem_firmware?: string; dns?: string[]; sinr_db?: number; rsrq_db?: number;
+}
+
+export interface NRCell { band?: string; bandwidth_mhz?: string; arfcn?: string; pci?: string; cell_id?: string; rsrp?: string; rsrq?: string; sinr?: string; cqi?: string }
+export interface CellInfo {
+  network?: string; operator?: string; plmn?: string; band?: string; bandwidth_mhz?: string; earfcn?: string; pci?: string; cell_id?: string;
+  enodeb_id?: string; tac?: string; rsrp?: string; rsrq?: string; rssi?: string; sinr?: string; cqi?: string; nr?: NRCell; ca?: string;
+}
+export interface SMS { ids: number[]; from: string; time: string; text: string; unread: boolean; complete: boolean }
+export interface USSDReply { text: string; need_reply: boolean }

@@ -14,15 +14,23 @@ import Changes from "./pages/Changes";
 import Tools from "./pages/Tools";
 import Vpn from "./pages/Vpn";
 import Settings from "./pages/Settings";
+import WiFiPage from "./pages/WiFi";
+import CellularPage from "./pages/Cellular";
+import SmsPage from "./pages/Sms";
 
 export interface Me { user: string; must_change: boolean; version: string }
 
-const NAV = [
+type NavItem = { to: string; icon: string; label: string; el: ReactNode; path?: string; hosted?: boolean };
+
+const NAV: NavItem[] = [
   { to: "/", icon: "chart", label: t("داشبورد", "Dashboard"), el: <Dashboard /> },
   { to: "/interfaces", icon: "ports", label: t("اینترفیس‌ها", "Interfaces"), el: <Interfaces /> },
   { to: "/firewall", icon: "shield", label: t("فایروال و NAT", "Firewall & NAT"), el: <Firewall />, path: "/firewall/:tab?" },
   { to: "/dhcp", icon: "dhcp", label: t("DHCP سرور", "DHCP server"), el: <Dhcp /> },
   { to: "/dns", icon: "globe", label: "DNS", el: <Dns /> },
+  { to: "/wifi", icon: "wifi", label: "Wi‑Fi", el: <WiFiPage />, hosted: true },
+  { to: "/cellular", icon: "signal", label: t("اینترنت 4G/5G", "4G/5G internet"), el: <CellularPage />, hosted: true },
+  { to: "/sms", icon: "message", label: t("پیامک و USSD", "SMS & USSD"), el: <SmsPage />, hosted: true },
   { to: "/routes", icon: "route", label: t("مسیریابی", "Routing"), el: <RoutesPage /> },
   { to: "/vpn", icon: "lock", label: "VPN", el: <Vpn /> },
   { to: "/tools", icon: "tool", label: t("ابزارها", "Tools"), el: <Tools /> },
@@ -52,11 +60,16 @@ export default function App() {
     window.addEventListener("auth:logout", h);
     return () => window.removeEventListener("auth:logout", h);
   }, []);
+  const [hosted, setHosted] = useState(false);
+  useEffect(() => {
+    if (me) api<{ platform?: string }>("/api/v1/system").then((s) => setHosted(s.platform === "hosted")).catch(() => {});
+  }, [me]);
+  const nav = NAV.filter((n) => !n.hosted || hosted);
   if (me === undefined) return <div className="flex h-screen items-center justify-center text-ink-3"><Spinner /></div>;
   if (!me) return <Login onLogin={load} />;
   return (
     <ConfigProvider>
-      <Shell me={me} logout={async () => { await api("/panel/api/logout", { method: "POST" }).catch(() => {}); setMe(null); }}>
+      <Shell me={me} nav={nav} logout={async () => { await api("/panel/api/logout", { method: "POST" }).catch(() => {}); setMe(null); }}>
         <Routes>
           {NAV.map((n) => <Route key={n.to} path={n.path || n.to} element={n.el} />)}
           <Route path="*" element={<Navigate to="/" />} />
@@ -66,7 +79,7 @@ export default function App() {
   );
 }
 
-function Shell({ me, logout, children }: { me: Me; logout: () => void; children: ReactNode }) {
+function Shell({ me, nav, logout, children }: { me: Me; nav: NavItem[]; logout: () => void; children: ReactNode }) {
   const [menu, setMenu] = useState(false);
   const [theme, setTheme] = useTheme();
   const loc = useLocation();
@@ -83,7 +96,7 @@ function Shell({ me, logout, children }: { me: Me; logout: () => void; children:
           </div>
         </div>
         <nav className="flex-1 space-y-0.5 overflow-y-auto px-3 py-3">
-          {NAV.map((n) => (
+          {nav.map((n) => (
             <NavLink key={n.to} to={n.to} end={n.to === "/"}
               className={({ isActive }) => `group flex items-center gap-3 rounded-md px-3 py-2.5 text-[13.5px] transition ${isActive ? "bg-[var(--nav-active)] font-semibold text-white" : "text-[var(--nav-ink)] hover:bg-[var(--nav-hover)] hover:text-white"}`}>
               <Icon name={n.icon} className="size-[18px] shrink-0" /><span className="truncate">{n.label}</span>

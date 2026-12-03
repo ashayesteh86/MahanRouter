@@ -66,6 +66,11 @@ func Validate(c *Config) error {
 	v.pppChecks()
 	v.tunnelChecks()
 	v.ipsec()
+	v.wifi(names)
+	v.cellular()
+	if Hosted {
+		v.hosted()
+	}
 	servers := 0
 	for _, ifc := range c.Interfaces {
 		if ifc.Type == IfRozanehServer {
@@ -110,7 +115,7 @@ func (v *validator) interfaces() map[string]*Interface {
 	for i := range v.c.Interfaces {
 		ifc := &v.c.Interfaces[i]
 		p := fmt.Sprintf("interfaces[%s]", ifc.Name)
-		if !ifNameRe.MatchString(ifc.Name) {
+		if !ifNameRe.MatchString(ifc.Name) && !(ifc.Type == IfSystem && sysIfNameRe.MatchString(ifc.Name)) {
 			v.add("interfaces[%d]: name %q must be 1-15 chars of letters, digits, _ . -", i, ifc.Name)
 			continue
 		}
@@ -197,6 +202,8 @@ func (v *validator) interfaces() map[string]*Interface {
 				}
 			}
 		case IfLoopback:
+		case IfSystem:
+			v.systemIf(p, ifc)
 		case IfRozaneh, IfRozanehServer:
 			v.rozaneh(p, ifc)
 		case IfV2Ray:

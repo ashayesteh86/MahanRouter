@@ -25,6 +25,11 @@ type Config struct {
 	PPPServer      *PPPServer          `yaml:"ppp_server,omitempty" json:"ppp_server,omitempty"`
 	IPsec          *IPsec              `yaml:"ipsec,omitempty" json:"ipsec,omitempty"`
 	NTP            NTP                 `yaml:"ntp,omitempty" json:"ntp,omitempty"`
+	// WiFi is the access point of a device with built-in Wi-Fi (hosted
+	// mode on a modem with a MediaTek radio).
+	WiFi *WiFi `yaml:"wifi,omitempty" json:"wifi,omitempty"`
+	// Cellular is the built-in 4G/5G data connection (hosted mode).
+	Cellular *Cellular `yaml:"cellular,omitempty" json:"cellular,omitempty"`
 }
 
 // System holds device-wide settings.

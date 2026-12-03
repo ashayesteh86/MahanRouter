@@ -87,6 +87,9 @@ const (
 // Render produces the full bundle for a config. The config must already
 // have passed config.Validate.
 func Render(c *config.Config) (Bundle, error) {
+	if config.Hosted {
+		return RenderHosted(c)
+	}
 	b := Bundle{}
 	renderSystem(c, b)
 	if err := renderNetwork(c, b); err != nil {

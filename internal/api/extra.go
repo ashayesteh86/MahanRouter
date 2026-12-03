@@ -18,7 +18,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ashayesteh86/MahanRouter/internal/apply"
 	"github.com/ashayesteh86/MahanRouter/internal/config"
+	"github.com/ashayesteh86/MahanRouter/internal/render"
 )
 
 // Endpoints used by the web panel: the config as JSON (the panel edits
@@ -175,6 +177,9 @@ func readMeminfo() map[string]uint64 {
 func (s *Server) system(w http.ResponseWriter, r *http.Request) {
 	host, _ := os.Hostname()
 	resp := map[string]any{"hostname": host, "version": s.Version, "time": time.Now().Format(time.RFC3339)}
+	if config.Hosted {
+		resp["platform"] = "hosted"
+	}
 	if b, err := os.ReadFile("/proc/uptime"); err == nil {
 		if f := strings.Fields(string(b)); len(f) > 0 {
 			up, _ := strconv.ParseFloat(f[0], 64)
@@ -263,7 +268,12 @@ type Lease struct {
 var LeaseFile = "/var/lib/kea/kea-leases4.csv"
 
 func (s *Server) leases(w http.ResponseWriter, r *http.Request) {
-	ls, err := ReadLeases(LeaseFile, time.Now())
+	read := ReadLeases
+	path := LeaseFile
+	if config.Hosted {
+		read, path = ReadDnsmasqLeases, render.HostedDnsmasqLeases
+	}
+	ls, err := read(path, time.Now())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		writeErr(w, 500, err)
 		return
@@ -388,4 +398,124 @@ func diskUsage(path string) (map[string]uint64, error) {
 	}
 	bs := uint64(st.Bsize)
 	return map[string]uint64{"total": st.Blocks * bs, "available": st.Bavail * bs}, nil
+}
+
+// ReadDnsmasqLeases reads a dnsmasq lease file (hosted mode). Each line is
+// "expiry mac address hostname client-id"; hostname "*" means none and an
+// expiry of 0 means an infinite lease.
+func ReadDnsmasqLeases(path string, now time.Time) ([]Lease, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var out []Lease
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 4 {
+			continue
+		}
+		exp, _ := strconv.ParseInt(f[0], 10, 64)
+		if exp != 0 && exp <= now.Unix() {
+			continue
+		}
+		host := f[3]
+		if host == "*" {
+			host = ""
+		}
+		out = append(out, Lease{Address: f[2], MAC: f[1], Hostname: host, Expires: exp})
+	}
+	return out, nil
+}
+
+// wifiState is what the built-in radios broadcast now (hosted mode).
+func (s *Server) wifiState(w http.ResponseWriter, r *http.Request) {
+	st := apply.WiFiCurrent()
+	if st == nil {
+		st = []apply.WiFiRadioState{}
+	}
+	writeJSON(w, 200, map[string]any{"radios": st})
+}
+
+// cellularState is the built-in modem's live state (hosted mode).
+func (s *Server) cellularState(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, apply.CellularStatus())
+}
+
+// --- hosted modem: cell details, SMS, USSD ---------------------------
+
+func (s *Server) cellInfo(w http.ResponseWriter, r *http.Request) {
+	ci, err := apply.CellularCellInfo()
+	if err != nil {
+		writeErr(w, 503, err)
+		return
+	}
+	writeJSON(w, 200, ci)
+}
+
+func (s *Server) smsList(w http.ResponseWriter, r *http.Request) {
+	msgs, st, err := apply.SMSList()
+	if err != nil {
+		writeErr(w, 503, err)
+		return
+	}
+	if msgs == nil {
+		msgs = []apply.SMS{}
+	}
+	writeJSON(w, 200, map[string]any{"messages": msgs, "store": st})
+}
+
+func (s *Server) smsSend(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Number string `json:"number"`
+		Text   string `json:"text"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16384)).Decode(&req); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	n, err := apply.SMSSend(req.Number, req.Text)
+	if err != nil {
+		writeErr(w, 502, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"parts": n})
+}
+
+func (s *Server) smsDelete(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs []int `json:"ids"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	if err := apply.SMSDelete(req.IDs); err != nil {
+		writeErr(w, 502, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"deleted": len(req.IDs)})
+}
+
+func (s *Server) ussd(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Code string `json:"code"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req); err != nil {
+		writeErr(w, 400, err)
+		return
+	}
+	rep, err := apply.USSDSend(req.Code)
+	if err != nil {
+		writeErr(w, 502, err)
+		return
+	}
+	writeJSON(w, 200, rep)
+}
+
+func (s *Server) ussdCancel(w http.ResponseWriter, r *http.Request) {
+	if err := apply.USSDCancel(); err != nil {
+		writeErr(w, 502, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
 }

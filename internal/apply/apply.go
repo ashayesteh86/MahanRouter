@@ -115,6 +115,7 @@ func (a *Applier) precheck(b render.Bundle) (warnings []string, err error) {
 			}
 		}
 	}
+	errs = append(errs, a.precheckHosted(b, tmp)...)
 	for _, c := range checks {
 		f, ok := b[c.path]
 		if !ok {
@@ -220,6 +221,17 @@ func (a *Applier) Apply(c *config.Config, b render.Bundle) (*Result, error) {
 		return res, nil
 	}
 	var errs []error
+	if config.Hosted {
+		// The firewall goes first and the tunnel programs last; both are
+		// brought in line even when no file changed (agent start).
+		if changedComp[render.CompFirewall] || hostedFirewallMissing() {
+			if err := a.reloadHosted(c); err != nil {
+				errs = append(errs, fmt.Errorf("firewall: %w", err))
+			}
+		}
+		a.HostedSync(c)
+		return res, errors.Join(errs...)
+	}
 	touched := map[string]bool{}
 	for _, p := range append(append([]string{}, res.Changed...), res.Removed...) {
 		touched[p] = true
@@ -253,7 +265,7 @@ func componentOf(p string) string {
 		return render.CompIPsec
 	case strings.HasPrefix(p, render.AccelDir):
 		return render.CompPPPServer
-	case strings.HasPrefix(p, "/etc/nftables"):
+	case strings.HasPrefix(p, "/etc/nftables"), strings.HasPrefix(p, render.HostedDir):
 		return render.CompFirewall
 	case strings.HasPrefix(p, "/etc/frr"):
 		return render.CompRouting
@@ -313,6 +325,9 @@ func (a *Applier) reload(c *config.Config, comp string, netdevs []string, oldNet
 		}
 		return a.run("networkctl", "reload")
 	case render.CompFirewall:
+		if config.Hosted {
+			return a.reloadHosted(c)
+		}
 		return a.run("nft", "-f", a.full(render.NftablesFile))
 	case render.CompIPsec:
 		on := false

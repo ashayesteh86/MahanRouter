@@ -29,3 +29,13 @@ func TestReadLeases(t *testing.T) {
 		t.Fatalf("leases: %+v", ls)
 	}
 }
+
+func TestReadDnsmasqLeases(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "leases")
+	now := time.Unix(1000, 0)
+	os.WriteFile(p, []byte("2000 aa:bb:cc:dd:ee:01 192.168.70.101 phone 01:aa\n500 aa:bb:cc:dd:ee:02 192.168.70.102 old *\n0 aa:bb:cc:dd:ee:03 192.168.70.103 * *\n"), 0o600)
+	ls, err := ReadDnsmasqLeases(p, now)
+	if err != nil || len(ls) != 2 || ls[0].Hostname != "phone" || ls[1].Address != "192.168.70.103" || ls[1].Hostname != "" {
+		t.Fatalf("leases: %+v %v", ls, err)
+	}
+}

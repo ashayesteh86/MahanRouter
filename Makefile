@@ -1,7 +1,7 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: build rozaneh sing-box accel-ppp web test lab cross clean
+.PHONY: build rozaneh sing-box sing-box-musl accel-ppp web test lab cross clean
 
 # The web panel is built into internal/panel/dist and embedded in mahan-agent.
 # The built files are committed, so `make build` works without Node.
@@ -21,7 +21,7 @@ BIN := bin/$(ARCH)
 endif
 
 build:
-	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -ldflags "$(LDFLAGS)" -o $(BIN)/ ./cmd/...
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -ldflags "$(LDFLAGS)" -o $(BIN)/ ./cmd/mahan-agent ./cmd/mrctl ./cmd/mahan-eoip
 
 # sing-box runs the V2Ray client and server. The official release is
 # pinned by version and sha256 (GitHub's published digest).
@@ -38,6 +38,22 @@ $(BIN)/sing-box:
 	test -f dist/cache/$(SINGBOX_TGZ) || curl -fsSL -o dist/cache/$(SINGBOX_TGZ) https://github.com/SagerNet/sing-box/releases/download/v$(SINGBOX_VERSION)/$(SINGBOX_TGZ)
 	echo "$(SINGBOX_SHA256_$(ARCH))  dist/cache/$(SINGBOX_TGZ)" | sha256sum -c -
 	tar -xzf dist/cache/$(SINGBOX_TGZ) -C $(BIN) --strip-components=1 $(SINGBOX_DIR)/sing-box
+
+# The official builds above need glibc. Hosted mode often runs on a musl
+# system (OpenWrt-based firmwares): `make ARCH=arm64 sing-box-musl` gets
+# the official musl build as $(BIN)/musl/sing-box.
+SINGBOX_MUSL_SHA256_amd64 := 8f7c5f0651238850d96a0e488e5473cd77ec1a0098f63942e943f475a12057ca
+SINGBOX_MUSL_SHA256_arm64 := b95e25f921dc5e17a4cf13327243d1177642c7e35425bf5372862c477c359f56
+SINGBOX_MUSL_DIR := sing-box-$(SINGBOX_VERSION)-linux-$(ARCH)-musl
+SINGBOX_MUSL_TGZ := $(SINGBOX_MUSL_DIR).tar.gz
+
+sing-box-musl: $(BIN)/musl/sing-box
+
+$(BIN)/musl/sing-box:
+	mkdir -p $(BIN)/musl dist/cache
+	test -f dist/cache/$(SINGBOX_MUSL_TGZ) || curl -fsSL -o dist/cache/$(SINGBOX_MUSL_TGZ) https://github.com/SagerNet/sing-box/releases/download/v$(SINGBOX_VERSION)/$(SINGBOX_MUSL_TGZ)
+	echo "$(SINGBOX_MUSL_SHA256_$(ARCH))  dist/cache/$(SINGBOX_MUSL_TGZ)" | sha256sum -c -
+	tar -xzf dist/cache/$(SINGBOX_MUSL_TGZ) -C $(BIN)/musl --strip-components=1 $(SINGBOX_MUSL_DIR)/sing-box
 
 # accel-ppp runs the PPTP, L2TP and SSTP servers. It is not packaged for
 # Debian, so the pinned source release is built for Debian 12 in a

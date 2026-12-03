@@ -1,5 +1,7 @@
 // Package store keeps the running configuration in a local Git repository
-// and the candidate (uncommitted) configuration next to it.
+// and the candidate (uncommitted) configuration next to it. On a system
+// without the git program (small devices) the revisions are kept as plain
+// files instead; see files.go.
 package store
 
 import (
@@ -47,6 +49,9 @@ func (s *Store) git(args ...string) ([]byte, error) {
 
 // Initialized reports whether the repository holds a committed config.
 func (s *Store) Initialized() bool {
+	if s.plain() {
+		return len(s.plainLog()) > 0
+	}
 	_, err := s.git("rev-parse", "--verify", "HEAD")
 	return err == nil
 }
@@ -54,6 +59,10 @@ func (s *Store) Initialized() bool {
 // Init creates the repository with an initial config.
 func (s *Store) Init(initial []byte, message string) error {
 	if err := os.MkdirAll(s.repo(), 0o700); err != nil {
+		return err
+	}
+	if s.plain() {
+		_, err := s.Commit(initial, message, "system")
 		return err
 	}
 	if _, err := s.git("init", "-q", "-b", "main"); err != nil {
@@ -80,6 +89,9 @@ func (s *Store) Show(rev string) ([]byte, error) {
 	if !revRe.MatchString(rev) {
 		return nil, errors.New("revision must be a commit hash or HEAD~N")
 	}
+	if s.plain() {
+		return s.plainShow(rev)
+	}
 	return s.git("show", rev+":"+configFile)
 }
 
@@ -87,6 +99,10 @@ func (s *Store) Show(rev string) ([]byte, error) {
 func (s *Store) Resolve(rev string) (string, error) {
 	if !revRe.MatchString(rev) {
 		return "", errors.New("revision must be a commit hash or HEAD~N")
+	}
+	if s.plain() {
+		r, err := s.plainResolve(rev)
+		return r.Hash, err
 	}
 	out, err := s.git("rev-parse", "--verify", rev+"^{commit}")
 	return strings.TrimSpace(string(out)), err
@@ -99,18 +115,21 @@ var authorRe = regexp.MustCompile(`[^a-zA-Z0-9_.@-]`)
 
 // Commit stores a new running config and returns its hash.
 func (s *Store) Commit(data []byte, message, author string) (string, error) {
-	if err := os.WriteFile(filepath.Join(s.repo(), configFile), data, 0o600); err != nil {
-		return "", err
-	}
-	if _, err := s.git("add", configFile); err != nil {
-		return "", err
-	}
 	if strings.TrimSpace(message) == "" {
 		message = "commit"
 	}
 	a := authorRe.ReplaceAllString(author, "_")
 	if a == "" {
 		a = "unknown"
+	}
+	if s.plain() {
+		return s.plainCommit(data, message, a)
+	}
+	if err := os.WriteFile(filepath.Join(s.repo(), configFile), data, 0o600); err != nil {
+		return "", err
+	}
+	if _, err := s.git("add", configFile); err != nil {
+		return "", err
 	}
 	if _, err := s.git("commit", "-q", "--allow-empty", "-m", message, "--author", a+" <"+a+"@mahan-router.local>"); err != nil {
 		return "", err
@@ -122,6 +141,14 @@ func (s *Store) Commit(data []byte, message, author string) (string, error) {
 func (s *Store) History(limit int) ([]Revision, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 50
+	}
+	if s.plain() {
+		log := s.plainLog()
+		revs := []Revision{}
+		for i := len(log) - 1; i >= 0 && len(revs) < limit; i-- {
+			revs = append(revs, log[i])
+		}
+		return revs, nil
 	}
 	out, err := s.git("log", fmt.Sprintf("-n%d", limit), "--format=%H%x1f%h%x1f%an%x1f%aI%x1f%s")
 	if err != nil {
@@ -171,6 +198,9 @@ func (s *Store) DiscardCandidate() error {
 
 // Diff returns a unified diff from a to b.
 func Diff(a, b []byte, labelA, labelB string) (string, error) {
+	if !haveGit() {
+		return plainDiff(a, b, labelA, labelB), nil
+	}
 	dir, err := os.MkdirTemp("", "mr-diff-")
 	if err != nil {
 		return "", err

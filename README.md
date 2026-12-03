@@ -189,7 +189,8 @@ in the vendor firmware), so Mahan Router runs on top of that firmware and
 takes over the networking: cellular, SMS, Wi-Fi, LAN/DHCP/DNS, firewall,
 V2Ray/SSH tunnels with policy routes, and the web panel. Steps, files and
 limits: [Install on ZLT X28 Pro](Install%20on%20ZLT%20X28%20Pro/README.md)
-([فارسی](Install%20on%20ZLT%20X28%20Pro/README.fa.md)).
+([فارسی](Install%20on%20ZLT%20X28%20Pro/README.fa.md)). How hosted mode works
+on other Linux devices: [docs/HOSTED.md](docs/HOSTED.md).
 
 ## Web panel
 

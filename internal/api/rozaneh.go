@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ashayesteh86/MahanRouter/internal/apply"
 	"github.com/ashayesteh86/MahanRouter/internal/config"
 	"github.com/ashayesteh86/MahanRouter/internal/render"
 )
@@ -113,7 +114,10 @@ func tunnelState(ctx context.Context, name, typ, unit string) RozanehState {
 	st := RozanehState{Name: name, Type: typ, Unit: unit, Addresses: []string{}, Log: []string{}}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	if b, err := exec.CommandContext(ctx, "systemctl", "show", "-P", "ActiveState", st.Unit).Output(); st.Unit != "" && err == nil {
+	if config.Hosted {
+		st.Active, st.Log = apply.HostedProcState(name)
+		st.Unit = ""
+	} else if b, err := exec.CommandContext(ctx, "systemctl", "show", "-P", "ActiveState", st.Unit).Output(); st.Unit != "" && err == nil {
 		st.Active = strings.TrimSpace(string(b))
 	}
 	sys := filepath.Join("/sys/class/net", name, "statistics")

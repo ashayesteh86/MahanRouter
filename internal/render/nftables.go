@@ -114,6 +114,9 @@ func nftIfName(n string) string {
 	if n == config.PPPServerIf {
 		return n + "*"
 	}
+	if strings.HasSuffix(n, "+") { // a "system" interface group, e.g. ccmni+
+		return strings.TrimSuffix(n, "+") + "*"
+	}
 	return n
 }
 

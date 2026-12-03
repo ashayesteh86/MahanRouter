@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -114,5 +116,164 @@ func TestFactoryDefaultValid(t *testing.T) {
 		if p := problems(t, string(data)); p != "" {
 			t.Errorf("%d NICs: %s", n, p)
 		}
+	}
+}
+
+func TestHostedSystemAddresses(t *testing.T) {
+	Hosted = true
+	t.Cleanup(func() { Hosted = false })
+
+	// Static IPv4 address on a system interface is allowed.
+	doc := `
+version: 1
+system: { hostname: r1 }
+interfaces:
+  - { name: br0, type: system, addressing: static, addresses: [192.168.70.1/24] }
+interface_lists: { LAN: [br0] }
+`
+	if p := problems(t, doc); p != "" {
+		t.Fatalf("static IPv4 should be allowed on a system interface: %s", p)
+	}
+
+	// DHCP on a system interface is still refused.
+	doc = `
+version: 1
+system: { hostname: r1 }
+interfaces:
+  - { name: br0, type: system, addressing: dhcp }
+interface_lists: { LAN: [br0] }
+`
+	if p := problems(t, doc); !strings.Contains(p, "DHCP client") {
+		t.Fatalf("DHCP on a system interface should be refused: %s", p)
+	}
+
+	// A wildcard system interface cannot carry addresses.
+	doc = `
+version: 1
+system: { hostname: r1 }
+interfaces:
+  - { name: "ccmni+", type: system, addressing: static, addresses: [10.0.0.1/24] }
+interface_lists: { WAN: ["ccmni+"] }
+`
+	if p := problems(t, doc); !strings.Contains(p, "wildcard system") {
+		t.Fatalf("wildcard system with addresses should be refused: %s", p)
+	}
+
+	// Members, MTU, MAC etc. are still refused.
+	doc = `
+version: 1
+system: { hostname: r1 }
+interfaces:
+  - { name: br0, type: system, mtu: 1500 }
+interface_lists: { LAN: [br0] }
+`
+	if p := problems(t, doc); !strings.Contains(p, "only a name, addresses and a comment") {
+		t.Fatalf("mtu on a system interface should be refused: %s", p)
+	}
+}
+func TestWiFiValidation(t *testing.T) {
+	doc := `
+version: 1
+system: { hostname: r1 }
+interfaces:
+  - { name: br0, type: system, addressing: static, addresses: [192.168.70.1/24] }
+interface_lists: { LAN: [br0] }
+wifi:
+  radios:
+    - { band: 2g, ssid: Mahan, password: "12345678" }
+    - { band: 5g, ssid: Mahan-5G, password: "12345678", security: wpa2-wpa3, channel: 149 }
+`
+	if p := problems(t, doc); !strings.Contains(p, "only available in hosted mode") {
+		t.Fatalf("not hosted: %s", p)
+	}
+	Hosted = true
+	t.Cleanup(func() { Hosted = false })
+	if p := problems(t, doc); p != "" {
+		t.Fatalf("valid wifi refused: %s", p)
+	}
+	c, _ := Parse([]byte(doc))
+	if c.WiFiBridge() != "br0" {
+		t.Fatalf("bridge %q", c.WiFiBridge())
+	}
+	for _, tc := range []struct{ radio, want string }{
+		{`{ band: 2g, ssid: M, password: short }`, "password must be 8-63"},
+		{`{ band: 2g, ssid: M, security: open, password: "12345678" }`, "open network takes no password"},
+		{`{ band: 2g, ssid: M, password: "12345678", channel: 36 }`, "1-13"},
+		{`{ band: 5g, ssid: M, password: "12345678", channel: 7 }`, "not a 5 GHz channel"},
+		{`{ band: 6g, ssid: M, password: "12345678" }`, "band must be 2g or 5g"},
+		{`{ band: 2g, ssid: "", password: "12345678" }`, "ssid must be 1-32"},
+		{`{ band: 2g, ssid: M, password: "12345678", security: wep }`, "security"},
+	} {
+		d := strings.Replace(doc, `- { band: 2g, ssid: Mahan, password: "12345678" }`, "- "+tc.radio, 1)
+		if p := problems(t, d); !strings.Contains(p, tc.want) {
+			t.Errorf("%s: got %q, want %q", tc.radio, p, tc.want)
+		}
+	}
+}
+
+func TestCellularValidation(t *testing.T) {
+	doc := `
+version: 1
+system: { hostname: r1 }
+interfaces:
+  - { name: br0, type: system }
+interface_lists: { LAN: [br0] }
+cellular: { network_mode: 5g-4g, apn: mtnirancell, auth: pap, username: u, password: p, pin: "1234" }
+`
+	if p := problems(t, doc); !strings.Contains(p, "only available in hosted mode") {
+		t.Fatalf("not hosted: %s", p)
+	}
+	Hosted = true
+	t.Cleanup(func() { Hosted = false })
+	if p := problems(t, doc); p != "" {
+		t.Fatalf("valid refused: %s", p)
+	}
+	for _, tc := range []struct{ c, want string }{
+		{`{ network_mode: 6g }`, "network_mode"},
+		{`{ apn: "bad apn" }`, "not a valid APN"},
+		{`{ username: u }`, "need a manual apn"},
+		{`{ apn: x, auth: ntlm }`, "cellular.auth"},
+		{`{ apn: x, ip_type: v5 }`, "ip_type"},
+		{`{ pin: "12a4" }`, "4-8 digits"},
+	} {
+		d := strings.Replace(doc, `{ network_mode: 5g-4g, apn: mtnirancell, auth: pap, username: u, password: p, pin: "1234" }`, tc.c, 1)
+		if p := problems(t, d); !strings.Contains(p, tc.want) {
+			t.Errorf("%s: got %q want %q", tc.c, p, tc.want)
+		}
+	}
+}
+
+func TestHostedDefaultNAT(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"br0/bridge", "ccmni0/device"} {
+		os.MkdirAll(filepath.Join(dir, n), 0o755)
+	}
+	c := HostedDefault(dir, "m", 8443)
+	if len(c.Firewall.NAT) != 1 || c.Firewall.NAT[0].Action != ActMasquerade || c.Firewall.NAT[0].OutInterfaceList != "WAN" {
+		t.Fatalf("NAT: %+v", c.Firewall.NAT)
+	}
+	Hosted = true
+	t.Cleanup(func() { Hosted = false })
+	if err := Validate(c); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHostedPCCOnlyMarkConnection(t *testing.T) {
+	Hosted = true
+	t.Cleanup(func() { Hosted = false })
+	doc := `
+version: 1
+system: { hostname: r1 }
+interfaces:
+  - { name: br0, type: system }
+interface_lists: { LAN: [br0] }
+routing_tables: [{ name: t1 }]
+firewall:
+  mangle:
+    - { chain: prerouting, per_connection_classifier: "both-addresses:2/0", action: mark-routing, new_routing_mark: t1 }
+`
+	if p := problems(t, doc); !strings.Contains(p, "works only with mark-connection") {
+		t.Fatalf("got %q", p)
 	}
 }

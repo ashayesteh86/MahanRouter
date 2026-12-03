@@ -9,6 +9,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os/exec"
@@ -51,6 +52,14 @@ func (s *Server) Routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/v1/interfaces", s.interfaces)
 	mux.HandleFunc("GET /api/v1/routes", s.routes)
 	mux.HandleFunc("GET /api/v1/dhcp/leases", s.leases)
+	mux.HandleFunc("GET /api/v1/wifi", s.wifiState)
+	mux.HandleFunc("GET /api/v1/cellular", s.cellularState)
+	mux.HandleFunc("GET /api/v1/cellular/cell", s.cellInfo)
+	mux.HandleFunc("GET /api/v1/sms", s.smsList)
+	mux.HandleFunc("POST /api/v1/sms/send", s.smsSend)
+	mux.HandleFunc("POST /api/v1/sms/delete", s.smsDelete)
+	mux.HandleFunc("POST /api/v1/ussd", s.ussd)
+	mux.HandleFunc("POST /api/v1/ussd/cancel", s.ussdCancel)
 	mux.HandleFunc("POST /api/v1/tools", s.tool)
 	mux.HandleFunc("POST /api/v1/wireguard/keypair", s.wgKeypair)
 	mux.HandleFunc("POST /api/v1/wireguard/pubkey", s.wgPubkey)
@@ -343,6 +352,15 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 
 // counters returns packet/byte counters per rule tag (f0, n1, ...).
 func (s *Server) counters(w http.ResponseWriter, r *http.Request) {
+	if config.Hosted {
+		var all []byte
+		for _, tool := range []string{"iptables-save", "ip6tables-save"} {
+			out, _ := exec.Command(tool, "-c").Output()
+			all = append(all, out...)
+		}
+		writeJSON(w, 200, ParseIptablesCounters(string(all)))
+		return
+	}
 	out, err := exec.Command("nft", "-j", "list", "table", "inet", "mahan").Output()
 	if err != nil {
 		writeErr(w, 503, errors.New("firewall table not loaded"))
@@ -398,4 +416,35 @@ func ParseCounters(nftJSON []byte) (map[string]Counter, error) {
 		}
 	}
 	return res, nil
+}
+
+// ParseIptablesCounters sums `iptables-save -c` counters by rule tag. In
+// hosted mode only the line that does a rule's action carries the tag
+// (as the first word of its comment).
+func ParseIptablesCounters(save string) map[string]Counter {
+	res := map[string]Counter{}
+	for _, l := range strings.Split(save, "\n") {
+		if !strings.HasPrefix(l, "[") || !strings.Contains(l, " MR_") {
+			continue
+		}
+		end := strings.IndexByte(l, ']')
+		i := strings.Index(l, "--comment ")
+		if end < 0 || i < 0 {
+			continue
+		}
+		tag := strings.TrimLeft(l[i+len("--comment "):], "\"")
+		tag = strings.FieldsFunc(tag, func(r rune) bool { return r == ' ' || r == '"' })[0]
+		if len(tag) < 2 || (tag[0] != 'f' && tag[0] != 'n') || strings.Trim(tag[1:], "0123456789") != "" {
+			continue
+		}
+		var c Counter
+		if _, err := fmt.Sscanf(l[1:end], "%d:%d", &c.Packets, &c.Bytes); err != nil {
+			continue
+		}
+		t := res[tag]
+		t.Packets += c.Packets
+		t.Bytes += c.Bytes
+		res[tag] = t
+	}
+	return res
 }
