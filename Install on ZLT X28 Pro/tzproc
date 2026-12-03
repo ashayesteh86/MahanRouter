@@ -1,0 +1,143 @@
+#!/bin/sh /etc/rc.common
+# Replacement tzproc for Mahan Router hosted mode on ZLT X28 Pro.
+# Starts only the hardware/baseband/AT services the vendor firmware needs
+# for 5G to come up; the vendor LAN/WAN/firewall/VPN/web/telephony stack
+# stays off and Mahan Router does networking in user space.
+# Remove /data/mahan-router/rootfs/etc/init.d/tzproc on /data to roll back
+# to the stock vendor tzproc on the next boot.
+
+START=99
+
+LOG=/tmp/mahan-tzproc.log
+
+log() { echo "[`date "+%Y-%m-%d %H:%M:%S"`] $*" >> "$LOG" 2>/dev/null; }
+
+try() {
+	log "start $*"
+	"$@" >> "$LOG" 2>&1
+	log "end $* rc=$?"
+}
+
+start()
+{
+	: > "$LOG"
+	log "Mahan tzproc starting"
+
+	# Vendor config daemon — must be first; mdlcfg values are read by
+	# atcmd_daemon, dialer, and friends. wait_cfgd_init_finish blocks until
+	# /tmp/.flag_cfgd_init_finished exists.
+	try /etc/init.d/mdlcfgd start
+	/etc/tzscript/wait_cfgd_init_finish
+
+	try /etc/init.d/flagd start
+	try /etc/init.d/log_backup_daemon start
+
+	# GPIO / LEDs / power key
+	try /etc/init.d/gpiod start
+	[ -f /etc/init.d/tz_powerkey_test ] && try /etc/init.d/tz_powerkey_test start
+
+	# macwriter writes the WLAN MAC out of /productinfo at first boot.
+	try /etc/init.d/macwriter start
+
+	# AT command plumbing — Mahan Router drives the radio through this.
+	try /etc/init.d/atcmd_daemon start
+
+	# SSH on :22 — started FIRST, before anything else here that could go
+	# wrong, so there is always a way back in. Both ways the vendor starts
+	# it (procd service and a direct dropbear process).
+	try /etc/init.d/dropbear start
+	dropbearkey -t rsa -f /etc/dropbear/dropbear_rsa_host_key >/dev/null 2>&1
+	/usr/sbin/dropbear -r /etc/dropbear/dropbear_rsa_host_key -p 22 -E >/dev/null 2>&1 &
+
+	# LAN bring-up. lan_mgr reads the vendor's own config store (mdlcfg) and
+	# writes /etc/config/network, then sets the LAN address on br0. S20network
+	# already ran and found nothing to apply, so without this call br0 comes
+	# up with no address and the modem is unreachable from LAN (the first
+	# attempt at this file lived through exactly that — hours of recovery).
+	# Starting lan_mgr here also spawns the vendor's dnsmasq; we kill it
+	# right after so DHCP and DNS are off and Mahan Router can take them
+	# over later.
+	try /etc/init.d/lan_mgr start
+	# Give lan_mgr up to 20 s to finish writing config and bringing br0 up.
+	n=0
+	while [ $n -lt 20 ] && ! ip -4 addr show br0 2>/dev/null | grep -q "inet "; do
+		sleep 1
+		n=$((n + 1))
+	done
+	log "br0 after lan_mgr: $(ip -4 addr show br0 2>/dev/null | grep inet || echo no-address)"
+	# Safety net: if lan_mgr did not give br0 an address, set one ourselves
+	# from the vendor's own config (last LAN IP known to mdlcfg, falling back
+	# to 192.168.0.1 — the vendor factory default on this family). This keeps
+	# SSH and the panel reachable even if the vendor path breaks.
+	if ! ip -4 addr show br0 2>/dev/null | grep -q "inet "; then
+		FALLBACK=$(mdlcfg -g USR_LAN_IP_1 2>/dev/null)
+		[ -z "$FALLBACK" ] && FALLBACK=$(mdlcfg -g USR_LAN_IP_0 2>/dev/null)
+		[ -z "$FALLBACK" ] && FALLBACK=192.168.0.1
+		# Make sure br0 exists before setting an address on it; vendor
+		# usually creates it at S22mtk_netagent, but wait up to 10 s.
+		m=0
+		while [ $m -lt 10 ] && ! [ -d /sys/class/net/br0 ]; do sleep 1; m=$((m + 1)); done
+		if [ -d /sys/class/net/br0 ]; then
+			ip link set br0 up 2>/dev/null
+			ip addr add "$FALLBACK/24" dev br0 2>/dev/null
+			log "fallback LAN address $FALLBACK set on br0"
+		else
+			log "fallback skipped: br0 not present after 10 s"
+		fi
+	fi
+	# Turn off the vendor's DHCP/DNS server (its dnsmasq runs with
+	# /tmp/dnsmasq.conf). Only that one: Mahan Router's own dnsmasq, if the
+	# panel has DHCP or DNS on, runs with its own config file and must live.
+	# lan_mgr restarts its copy when it sees no dnsmasq at all; the agent
+	# also stops the vendor copy whenever it finds one while ours runs, and
+	# boot.sh stops lan_mgr itself a little later.
+	for p in $(pidof dnsmasq); do
+		grep -q /tmp/dnsmasq.conf /proc/$p/cmdline 2>/dev/null && kill -9 $p
+	done
+
+	# Give the baseband a moment (vendor's own tzproc also does sleep 5 here).
+	sleep 5
+
+	# Cellular dial-up. dialer is the only vendor binary that knows how to
+	# bring 5G/LTE data up (CFUN/CGDATA/ql_netd handshake). Keep it until we
+	# write our own. wan_mgr (route/NAT) is NOT started — Mahan Router owns
+	# that.
+	try /etc/init.d/dialer start
+
+	# Clock sync.
+	try /etc/init.d/system start
+	try /etc/init.d/sysntpd start
+
+	# Netfilter FTP helper (vendor turns it on; harmless).
+	echo 1 > /proc/sys/net/netfilter/nf_conntrack_helper 2>/dev/null
+
+	# Everything the vendor normally starts here and we skip on purpose:
+	#   firewalltools, vpn_mgr, flow_control, net_monitor, wan_mgr,
+	#   wifidog, voiceEnable, slic_server, tz_phone, tzphonebook, sms_mgr,
+	#   lanrecord, mini_httpd, telnetd, modem_log_sw, netcwmpd, routemanger,
+	#   snmpd, fota, usp, siproxy, rpcapd, adb, cron_controller, cron_master,
+	#   ddos.sh, mtbf_time_control.sh, arp_polling.sh
+	# -> Mahan Router (/data/mahan-router/bin/mahan-agent) replaces them.
+	# lan_mgr stays started (see above): it is the only vendor piece that
+	# puts the LAN address on br0 for now.
+
+	log "Mahan tzproc finished"
+}
+
+stop()
+{
+	# Mirror of start, best-effort. Does not touch the services we never
+	# started (ignoring their stop just prints a short error and moves on).
+	/etc/init.d/sysntpd stop 2>/dev/null
+	/etc/init.d/system stop 2>/dev/null
+	/etc/init.d/dropbear stop 2>/dev/null
+	/etc/init.d/dialer stop 2>/dev/null
+	/etc/init.d/atcmd_daemon stop 2>/dev/null
+	/etc/init.d/macwriter stop 2>/dev/null
+	/etc/init.d/gpiod stop 2>/dev/null
+	[ -f /etc/init.d/tz_powerkey_test ] && /etc/init.d/tz_powerkey_test stop
+	/etc/init.d/log_backup_daemon stop 2>/dev/null
+	/etc/init.d/flagd stop 2>/dev/null
+	rm -f /tmp/.flag_cfgd_init_finished
+	/etc/init.d/mdlcfgd stop 2>/dev/null
+}

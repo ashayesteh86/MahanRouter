@@ -182,6 +182,15 @@ Tested in QEMU only, not on ARM hardware.
 - Installation steps are in [docs/INSTALL.md](docs/INSTALL.md) and
   [docs/INSTALL.fa.md](docs/INSTALL.fa.md).
 
+## On the ZLT X28 Pro 5G modem
+
+The ZLT X28 Pro cannot take the image (its 5G and Wi-Fi drivers exist only
+in the vendor firmware), so Mahan Router runs on top of that firmware and
+takes over the networking: cellular, SMS, Wi-Fi, LAN/DHCP/DNS, firewall,
+V2Ray/SSH tunnels with policy routes, and the web panel. Steps, files and
+limits: [Install on ZLT X28 Pro](Install%20on%20ZLT%20X28%20Pro/README.md)
+([فارسی](Install%20on%20ZLT%20X28%20Pro/README.fa.md)).
+
 ## Web panel
 
 `mahan-agent --panel-listen :443 --panel-http :80` (the default on the ISO)
