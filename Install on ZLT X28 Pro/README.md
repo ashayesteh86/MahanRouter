@@ -72,7 +72,37 @@ The modem's SSH server only offers an `ssh-rsa` host key, which new SSH
 clients turn off by default, hence the `-o HostKeyAlgorithms=+ssh-rsa`
 below.
 
-## Install
+## Easiest: the Windows tool
+
+`mahan-modem-tool.exe` on the same **Releases** page does the whole install
+for you, on one modem or several at once (four at a time). It carries
+everything: `mahan-agent`, `mrctl`, sing-box (musl) and Rozaneh for tunnels,
+`install.sh`, `uninstall.sh` and `tzproc`. Its page is in Persian.
+
+1. Run it on a Windows PC on the modem's LAN. It opens a page in your
+   browser that only this PC can reach. Windows may warn about an unknown
+   publisher: **More info → Run anyway**.
+2. **Modems:** type the modems' addresses (one per line) or search the
+   network, then the SSH user (`root`) and the modem's root password.
+3. **What to do:** install or update Mahan Router (the first install
+   restarts the modem by itself), or remove it. Optional:
+   - **SIM lock** to the operator codes you give (MCC+MNC): a SIM of another
+     operator does not get on the network. It uses the firmware's own lock.
+   - **Own password for each modem** (recommended): root gets a random
+     password, the modem its own SSH key, and the factory telnet goes off.
+     admin keeps the factory password. A factory reset does not undo these.
+     The passwords are written to `mahan-modem-passwords.csv` next to the
+     tool, and the tool uses it to sign in next time. **Keep a backup of
+     that file:** it is the only copy. A modem that already has a password
+     in it keeps that password.
+4. **First settings** (optional): the panel password, the LAN address
+   (one more for each modem: .1, .2, .3 …), DHCP, Wi-Fi on 2.4 and 5 GHz,
+   and the APN.
+5. **Run** and follow each modem's status and log.
+
+Then open the panel as in step 5 below.
+
+## Install by hand
 
 **1. Unpack** the release file on your PC:
 
