@@ -16,6 +16,7 @@ export interface Config {
   v2ray_server?: V2RayServer;
   ppp_server?: PPPServer;
   ipsec?: { tunnels?: IPsecTunnel[] };
+  mahan_tunnel?: { domain?: string };
   wifi?: WiFi;
   cellular?: Cellular;
 }

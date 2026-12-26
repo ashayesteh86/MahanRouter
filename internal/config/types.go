@@ -24,6 +24,7 @@ type Config struct {
 	V2RayServer    *V2RayServer        `yaml:"v2ray_server,omitempty" json:"v2ray_server,omitempty"`
 	PPPServer      *PPPServer          `yaml:"ppp_server,omitempty" json:"ppp_server,omitempty"`
 	IPsec          *IPsec              `yaml:"ipsec,omitempty" json:"ipsec,omitempty"`
+	MahanTunnel    *MahanTunnel        `yaml:"mahan_tunnel,omitempty" json:"mahan_tunnel,omitempty"`
 	NTP            NTP                 `yaml:"ntp,omitempty" json:"ntp,omitempty"`
 	// WiFi is the access point of a device with built-in Wi-Fi (hosted
 	// mode on a modem with a MediaTek radio).

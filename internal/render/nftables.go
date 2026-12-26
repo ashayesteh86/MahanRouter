@@ -123,6 +123,7 @@ func nftIfName(n string) string {
 // builtinRules come before the user's rules of a chain:
 //   - PPTP clients get their GRE packets: without the PPTP conntrack
 //     helper the replies do not match the outgoing call and look new.
+//   - The Mahan Tunnel agent may reach its server (mahantunnel.go).
 //   - Site-to-site IPsec tunnels: IKE and ESP from the peer, traffic
 //     between the two sites, and no NAT on it (ipsec.go).
 //   - An L2TP server with an IPsec secret takes L2TP only inside IPsec.
@@ -142,6 +143,7 @@ func builtinRules(c *config.Config, chain string) []string {
 			}
 		}
 	}
+	out = append(out, mahanTunnelRules(chain)...)
 	out = append(out, ipsecRules(c, chain)...)
 	out = append(out, ikev2Rules(c, chain)...)
 	s := c.PPPServer

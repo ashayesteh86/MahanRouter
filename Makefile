@@ -1,7 +1,12 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: build rozaneh sing-box sing-box-musl accel-ppp web test lab cross clean
+# TUNNEL_DOMAIN is the Mahan Tunnel service this build talks to
+# (docs/tunnel-contract.md). A router can override it in its settings.
+TUNNEL_DOMAIN ?=
+LDFLAGS += -X main.defaultDomain=$(TUNNEL_DOMAIN)
+
+.PHONY: build frpc frps rozaneh sing-box sing-box-musl accel-ppp web test lab cross clean
 
 # The web panel is built into internal/panel/dist and embedded in mahan-agent.
 # The built files are committed, so `make build` works without Node.
@@ -21,7 +26,25 @@ BIN := bin/$(ARCH)
 endif
 
 build:
-	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -ldflags "$(LDFLAGS)" -o $(BIN)/ ./cmd/mahan-agent ./cmd/mrctl ./cmd/mahan-eoip
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -ldflags "$(LDFLAGS)" -o $(BIN)/ ./cmd/mahan-agent ./cmd/mrctl ./cmd/mahan-eoip ./cmd/mahan-tunnel
+
+# frpc carries the Mahan Tunnel; the server runs the same version. frps is
+# only for the tests. Pinned by version and the release's sha256 list.
+FRP_VERSION := 0.72.1
+FRP_SHA256_amd64 := 2cd1ea94ad059d457d52a74a5346fa7807ed196187405e834f5547df20ee4394
+FRP_SHA256_arm64 := 3e871c34999cc25a20078fe3ccd3e58c6bdd339abe7a07320c5431cb08f0ce2d
+FRP_DIR := frp_$(FRP_VERSION)_linux_$(ARCH)
+FRP_TGZ := $(FRP_DIR).tar.gz
+
+frpc: $(BIN)/frpc
+frps: $(BIN)/frps
+
+$(BIN)/frpc $(BIN)/frps:
+	mkdir -p $(BIN) dist/cache
+	test -f dist/cache/$(FRP_TGZ) || curl -fsSL -o dist/cache/$(FRP_TGZ) https://github.com/fatedier/frp/releases/download/v$(FRP_VERSION)/$(FRP_TGZ)
+	echo "$(FRP_SHA256_$(ARCH))  dist/cache/$(FRP_TGZ)" | sha256sum -c -
+	tar -xzf dist/cache/$(FRP_TGZ) -C $(BIN) --strip-components=1 $(FRP_DIR)/$(@F) $(FRP_DIR)/LICENSE
+	mv $(BIN)/LICENSE $(BIN)/frp-LICENSE
 
 # sing-box runs the V2Ray client and server. The official release is
 # pinned by version and sha256 (GitHub's published digest).
@@ -79,7 +102,8 @@ rozaneh:
 		cd $(ROZANEH_SRC) && CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) go build -trimpath -ldflags "-s -w" -o $(CURDIR)/$(BIN)/rozaneh ./cmd/rozaneh; \
 	else echo "rozaneh: $(ROZANEH_SRC) not found, skipping"; fi
 
-test:
+# The tunnel tests run a real frpc and frps (bin/).
+test: frpc frps
 	go vet ./...
 	go test ./...
 

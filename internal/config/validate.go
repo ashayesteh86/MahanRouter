@@ -66,6 +66,7 @@ func Validate(c *Config) error {
 	v.pppChecks()
 	v.tunnelChecks()
 	v.ipsec()
+	v.mahanTunnel()
 	v.wifi(names)
 	v.cellular()
 	if Hosted {

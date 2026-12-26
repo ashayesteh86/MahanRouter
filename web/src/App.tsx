@@ -11,6 +11,7 @@ import Dhcp from "./pages/Dhcp";
 import Dns from "./pages/Dns";
 import RoutesPage from "./pages/Routes";
 import Changes from "./pages/Changes";
+import MahanTunnelPage from "./pages/MahanTunnel";
 import Tools from "./pages/Tools";
 import Vpn from "./pages/Vpn";
 import Settings from "./pages/Settings";
@@ -20,7 +21,7 @@ import SmsPage from "./pages/Sms";
 
 export interface Me { user: string; must_change: boolean; version: string }
 
-type NavItem = { to: string; icon: string; label: string; el: ReactNode; path?: string; hosted?: boolean };
+type NavItem = { to: string; icon: string; label: string; el: ReactNode; path?: string; hosted?: boolean; iso?: boolean };
 
 const NAV: NavItem[] = [
   { to: "/", icon: "chart", label: t("داشبورد", "Dashboard"), el: <Dashboard /> },
@@ -33,6 +34,7 @@ const NAV: NavItem[] = [
   { to: "/sms", icon: "message", label: t("پیامک و USSD", "SMS & USSD"), el: <SmsPage />, hosted: true },
   { to: "/routes", icon: "route", label: t("مسیریابی", "Routing"), el: <RoutesPage /> },
   { to: "/vpn", icon: "lock", label: "VPN", el: <Vpn /> },
+  { to: "/tunnel", icon: "link", label: t("ماهان تانل", "Mahan Tunnel"), el: <MahanTunnelPage />, iso: true },
   { to: "/tools", icon: "tool", label: t("ابزارها", "Tools"), el: <Tools /> },
   { to: "/changes", icon: "history", label: t("تغییرات و تاریخچه", "Changes & history"), el: <Changes /> },
   { to: "/settings", icon: "settings", label: t("تنظیمات", "Settings"), el: <Settings />, path: "/settings/:tab?" },
@@ -64,7 +66,7 @@ export default function App() {
   useEffect(() => {
     if (me) api<{ platform?: string }>("/api/v1/system").then((s) => setHosted(s.platform === "hosted")).catch(() => {});
   }, [me]);
-  const nav = NAV.filter((n) => !n.hosted || hosted);
+  const nav = NAV.filter((n) => (!n.hosted || hosted) && (!n.iso || !hosted));
   if (me === undefined) return <div className="flex h-screen items-center justify-center text-ink-3"><Spinner /></div>;
   if (!me) return <Login onLogin={load} />;
   return (
