@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -218,6 +219,9 @@ func (f *frpc) admin(ctx context.Context, path string, out any) error {
 	}
 	defer res.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
+	if res.StatusCode == http.StatusBadRequest {
+		return fmt.Errorf("frpc %s: %w", path, errRejected)
+	}
 	if res.StatusCode != 200 {
 		return fmt.Errorf("frpc %s: %s", path, res.Status)
 	}
@@ -226,6 +230,10 @@ func (f *frpc) admin(ctx context.Context, path string, out any) error {
 	}
 	return nil
 }
+
+// errRejected: frpc itself refused the new file. Any other failure means
+// the control interface is not there.
+var errRejected = errors.New("the services were refused")
 
 var adminHTTP = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 

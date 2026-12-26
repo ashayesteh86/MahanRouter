@@ -15,7 +15,8 @@ Versions before 0.9.0 are described on the
     HTTPS, TCP) with a reachability test.
   - A separate agent, `mahan-tunnel`, runs as its own unprivileged user with a
     pinned frpc (0.72.1). Its key is not part of backups.
-  - Services that point at the router itself need an explicit confirmation.
+  - Services that point at the router itself or out of the WAN port need an
+    explicit confirmation.
   - CGNAT detection, and DDNS for lines with a public IP.
 - `docs/tunnel-contract.md`: the contract with the server, version 2.
 - `tests/lab/tunnel.sh` and `tests/lab/upgrade.sh`.

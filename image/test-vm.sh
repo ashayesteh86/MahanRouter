@@ -22,7 +22,7 @@ else
 fi
 MODE=${1:-all}
 WORK=$(mktemp -d /var/tmp/mahan-vm.XXXXXX)
-NS=mrvm TAP=mrtap0
+NS=mrvm-$ARCH TAP=mrtap-$ARCH # per architecture, so both tests can run at once
 ACCEL=tcg; [ -e /dev/kvm ] && [ "$(uname -m)" = "$([ "$ARCH" = arm64 ] && echo aarch64 || echo x86_64)" ] && ACCEL=kvm
 PASS=0 FAIL=0
 QPID=""

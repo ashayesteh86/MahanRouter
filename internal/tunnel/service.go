@@ -112,14 +112,15 @@ func (s *Service) Validate() error {
 	return nil
 }
 
-// Target is "ip:port", the form a confirmation is stored under: changing
-// the target of a confirmed service asks again.
-func (s *Service) Target() string {
+// consent is what the owner agrees to when a service is risky: the target
+// and who can reach it. Any change of it asks again.
+func (s *Service) consent() string {
 	a, _ := netip.ParseAddr(s.TargetHost)
-	return netip.AddrPortFrom(a.Unmap(), uint16(s.TargetPort)).String()
+	return netip.AddrPortFrom(a.Unmap(), uint16(s.TargetPort)).String() + " " + s.Type + " " + s.Access
 }
 
-// localAddrs lists this router's own addresses.
+// localAddrs lists this router's own addresses. It is never empty on a
+// working system (loopback); empty means the question could not be answered.
 func localAddrs() []netip.Addr {
 	var out []netip.Addr
 	as, _ := net.InterfaceAddrs()
@@ -131,21 +132,47 @@ func localAddrs() []netip.Addr {
 	return out
 }
 
-// pointsAtRouter reports a target on the router itself. The panel, SSH and
-// the agent's own ports all live there, so every port needs the warning.
-func pointsAtRouter(s *Service, own []netip.Addr) bool {
+// sourceAddr is the router's address on the way to a target. Connecting a
+// UDP socket only asks the kernel for the route; nothing is sent.
+func sourceAddr(to netip.Addr) netip.Addr {
+	c, err := net.Dial("udp", netip.AddrPortFrom(to, 9).String())
+	if err != nil {
+		return netip.Addr{}
+	}
+	defer c.Close()
+	ap, _ := netip.ParseAddrPort(c.LocalAddr().String())
+	return ap.Addr().Unmap()
+}
+
+// Risks of a target. Both need the owner's consent.
+const (
+	riskRouter  = "router"  // the router itself: the panel, SSH, the agent's own ports
+	riskOutside = "outside" // out of the WAN port: the provider's network, a modem, a neighbour
+)
+
+// network is what the router knows about where a target is.
+type network struct {
+	own    []netip.Addr
+	wan    netip.Addr
+	source func(netip.Addr) netip.Addr
+}
+
+func (n network) risk(s *Service) string {
 	a, err := netip.ParseAddr(s.TargetHost)
 	if err != nil {
-		return false
+		return ""
 	}
 	a = a.Unmap()
-	if a.IsLoopback() {
-		return true
+	if a.IsLoopback() || len(n.own) == 0 { // unknown addresses: ask rather than publish
+		return riskRouter
 	}
-	for _, o := range own {
+	for _, o := range n.own {
 		if o == a {
-			return true
+			return riskRouter
 		}
 	}
-	return false
+	if n.wan.IsValid() && n.source(a) == n.wan {
+		return riskOutside
+	}
+	return ""
 }

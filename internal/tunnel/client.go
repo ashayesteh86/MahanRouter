@@ -41,8 +41,10 @@ func newClient(base string, roots *x509.CertPool, dial func(ctx context.Context,
 				},
 				TLSClientConfig:     &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
 				TLSHandshakeTimeout: 10 * time.Second,
-				IdleConnTimeout:     90 * time.Second,
-				ForceAttemptHTTP2:   true,
+				// A new connection each time. A kept one dies silently when
+				// the line gets a new address (5G, PPPoE), and every request
+				// would wait for it. There are only a few a minute.
+				DisableKeepAlives: true,
 			},
 			// A redirect could carry a token somewhere else.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

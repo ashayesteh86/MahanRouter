@@ -68,6 +68,7 @@ type Server struct {
 	nonces   map[string]string // nonce -> device
 	sessions map[string]*Device
 	runs     map[string]*Device // live frp connections by run id
+	hang     chan struct{}      // requests wait here while it is set
 	seen     []string           // "METHOD path", for tests
 
 	cert   tls.Certificate
@@ -256,6 +257,16 @@ func (s *Server) SetExpired(v bool) { s.mu.Lock(); defer s.mu.Unlock(); s.expire
 // SetObserved sets the address the server claims to see.
 func (s *Server) SetObserved(ip string) { s.mu.Lock(); defer s.mu.Unlock(); s.observed = ip }
 
+// Hang makes the API accept requests without answering until the returned
+// function is called.
+func (s *Server) Hang() (release func()) {
+	h := make(chan struct{})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hang = h
+	return func() { s.mu.Lock(); s.hang = nil; s.mu.Unlock(); close(h) }
+}
+
 // DropSessions forgets every session token, like a server restart.
 func (s *Server) DropSessions() {
 	s.mu.Lock()
@@ -335,6 +346,11 @@ func (s *Server) routes() http.Handler {
 			var in obj
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			s.mu.Lock()
+			if h := s.hang; h != nil {
+				s.mu.Unlock()
+				<-h
+				s.mu.Lock()
+			}
 			defer s.mu.Unlock()
 			s.seen = append(s.seen, r.Method+" "+r.URL.Path[len(p):])
 			fn(w, r, in)

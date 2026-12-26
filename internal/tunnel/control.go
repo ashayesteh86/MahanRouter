@@ -43,22 +43,23 @@ func (a *Agent) Handler() http.Handler {
 	do("POST /remove", func(r *http.Request) (any, error) { return nil, a.Remove(r.Context()) })
 	do("POST /services", func(r *http.Request) (any, error) {
 		var q struct {
-			Service Service `json:"service"`
-			Confirm bool    `json:"confirm"`
+			Service Service  `json:"service"`
+			Base    *Service `json:"base"`
+			Confirm bool     `json:"confirm"`
 		}
 		if err := decode(r, &q); err != nil {
 			return nil, err
 		}
-		return nil, a.PutService(r.Context(), q.Service, q.Confirm)
+		return nil, a.PutService(r.Context(), q.Service, q.Base, q.Confirm)
 	})
 	do("POST /services/{id}/confirm", func(r *http.Request) (any, error) {
 		var q struct {
-			Target string `json:"target"`
+			Consent string `json:"consent"`
 		}
 		if err := decode(r, &q); err != nil {
 			return nil, err
 		}
-		return nil, a.ConfirmService(r.PathValue("id"), q.Target)
+		return nil, a.ConfirmService(r.PathValue("id"), q.Consent)
 	})
 	do("DELETE /services/{id}", func(r *http.Request) (any, error) { return nil, a.DeleteService(r.Context(), r.PathValue("id")) })
 	do("POST /test", func(r *http.Request) (any, error) {
@@ -100,7 +101,7 @@ func httpStatus(code string) int {
 	switch code {
 	case CodeInvalidRequest:
 		return 422
-	case CodeNeedsConfirm, CodeHostnameTaken, CodeNotEnrolled, CodeNoDomain:
+	case CodeNeedsConfirm, CodeOutside, CodeChanged, CodeHostnameTaken, CodeNotEnrolled, CodeNoDomain:
 		return 409
 	case CodeNotFound:
 		return 404

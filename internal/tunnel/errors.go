@@ -49,6 +49,8 @@ const (
 	CodeNotEnrolled  = "not_enrolled"
 	CodeNoDomain     = "domain_not_set"
 	CodeNeedsConfirm = "confirm_management"
+	CodeOutside      = "confirm_outside"
+	CodeChanged      = "service_changed"
 	CodeInternal     = "internal_error"
 )
 

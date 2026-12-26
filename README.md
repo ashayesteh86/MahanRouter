@@ -467,9 +467,11 @@ with `sing-box check` before apply, when the binary is installed.
 - The certificate of the server is always verified, for the API and for
   frpc. The agent reconnects by itself (1 s to 60 s, with jitter) and signs
   in again each time.
-- A service whose target is the router itself needs an explicit
-  confirmation, also when it was added in the server's panel. Until then it
-  is not published. Targets must be internal IP addresses.
+- A service whose target is the router itself, or lies out of the WAN port
+  (a modem, the provider's network), needs an explicit confirmation, also
+  when it was added in the server's panel. Until then it is not published.
+  The confirmation covers that target, type and access; changing one asks
+  again. Targets must be internal IP addresses.
 - Built-in firewall rule: outgoing TCP 443 of the agent's user. Nothing is
   opened on the WAN side. With an output policy of `drop`, the internal
   targets need a rule of their own.

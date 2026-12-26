@@ -9,9 +9,9 @@ import { Check, Chip, ConfirmButton, Empty, Field, Icon, Ltr, Modal, PageHead, S
 
 interface TError { code: string; message: string }
 interface Service { id: string; name: string; type: string; hostname: string; target_host: string; target_port: number; access: string; enabled: boolean }
-interface ServiceStatus extends Service { status: string; detail?: string; router?: boolean }
+interface ServiceStatus extends Service { status: string; detail?: string; risk?: string; consent?: string }
 interface TStatus {
-  installed: boolean; domain: string; enrolled: boolean; connect: boolean; state: "off" | "connecting" | "connected" | "waiting";
+  installed: boolean; domain: string; enrolled: boolean; connect: boolean; state: "off" | "connecting" | "connected" | "waiting" | "unknown";
   error?: TError; retry_at?: string; connected_since?: string; latency_ms?: number; device_name?: string;
   subscription_expires_at?: string; grace_until?: string; services: ServiceStatus[];
   ddns: { enabled: boolean; hostname?: string; ip?: string; updated_at?: string; wan_ip?: string; observed_ip?: string; nat: string; error?: TError };
@@ -45,14 +45,17 @@ const errorText = (e?: { code?: string; message?: string }): string => {
     not_enrolled: t("این روتر هنوز به حسابی وصل نشده است.", "This router is not linked to an account yet."),
     domain_not_set: t("دامنه‌ی سرویس هنوز تنظیم نشده است.", "The service domain is not set yet."),
     target_unreachable: t("روتر به این آدرس و پورت نمی‌رسد. روشن بودن دستگاه و شماره‌ی پورت را بررسی کنید.", "The router cannot reach this address and port. Check that the device is on and the port is right."),
+    service_changed: t("این سرویس همین حالا در پنل عوض شده است. دوباره نگاهش کنید.", "This service was just changed in the panel. Look at it again."),
     agent_down: t("سرویس ماهان تانل روی این روتر اجرا نمی‌شود.", "The Mahan Tunnel service is not running on this router."),
   };
   return m[e.code || ""] || e.message || t("خطای ناشناخته", "Unknown error");
 };
 const failure = (e: unknown) => (e instanceof ApiError ? errorText({ code: e.body?.code, message: e.message }) : (e as Error).message);
 
+const asksFirst = (e: unknown): e is ApiError => e instanceof ApiError && ["confirm_management", "confirm_outside"].includes(e.body?.code);
+
 export default function MahanTunnelPage() {
-  const [st, refresh, err] = usePoll<TStatus>(`${ROOT}/status`, 4000);
+  const [got, refresh, err] = usePoll<TStatus>(`${ROOT}/status`, 4000);
   const toast = useToast();
   const [busy, setBusy] = useState("");
   /** Runs one action; the page shows its result right away. */
@@ -70,6 +73,8 @@ export default function MahanTunnelPage() {
       refresh();
     }
   };
+  // Without an answer nothing old is shown as if it were true now.
+  const st: TStatus | null = got && err ? { ...got, state: got.enrolled ? "unknown" : "off", error: undefined, latency_ms: undefined, connected_since: undefined, services: got.services.map((s) => (["online", "unreachable", "error"].includes(s.status) ? { ...s, status: "pending" } : s)) } : got;
   const head = (children?: ReactNode) => (
     <PageHead title={t("ماهان تانل", "Mahan Tunnel")} sub={t("سرویس‌های داخل شبکه را بدون IP عمومی و بدون باز کردن پورت، از اینترنت در دسترس بگذارید.", "Reach services inside your network from the internet, without a public IP and without opening a port.")}>{children}</PageHead>
   );
@@ -87,7 +92,9 @@ export default function MahanTunnelPage() {
             onConfirm={() => act("rm", "/remove", {}, t("دستگاه حذف شد", "Device removed"))}>{t("حذف این دستگاه", "Remove this device")}</ConfirmButton>
         </>
       ))}
+      {err && <div className="flex items-start gap-2 rounded-lg border border-talk/30 bg-talk-soft p-3 text-sm text-talk" role="alert"><Icon name="alert" className="mt-0.5 size-4 shrink-0" />{t("سرویس ماهان تانل روی روتر جواب نمی‌دهد؛ وضعیت فعلی معلوم نیست.", "The Mahan Tunnel service on the router does not answer; the current state is unknown.")}</div>}
       {!st.enrolled ? <Enroll st={st} act={act} busy={busy === "enroll"} /> : <StatusCards st={st} />}
+      {st.enrolled && st.error?.code === "device_revoked" && <Enroll st={st} act={act} busy={busy === "enroll"} />}
       {st.enrolled && <Services st={st} act={act} refresh={refresh} />}
       <Ddns st={st} act={act} busy={busy === "ddns"} />
       <DomainCard st={st} />
@@ -119,8 +126,8 @@ function Enroll({ st, act, busy }: { st: TStatus; act: Act; busy: boolean }) {
 }
 
 function StatusCards({ st }: { st: TStatus }) {
-  const names = { off: t("خاموش", "Off"), connecting: t("در حال اتصال…", "Connecting…"), connected: t("وصل است", "Connected"), waiting: t("وصل نیست", "Not connected") };
-  const tone = { off: "off", connecting: "ring", connected: "idle", waiting: "talk" }[st.state];
+  const names = { off: t("خاموش", "Off"), connecting: t("در حال اتصال…", "Connecting…"), connected: t("وصل است", "Connected"), waiting: t("وصل نیست", "Not connected"), unknown: t("نامعلوم", "Unknown") };
+  const tone = { off: "off", connecting: "ring", connected: "idle", waiting: "talk", unknown: "off" }[st.state];
   const now = Date.now();
   const end = st.subscription_expires_at ? new Date(st.subscription_expires_at).getTime() : 0;
   const grace = st.grace_until ? new Date(st.grace_until).getTime() : 0;
@@ -158,7 +165,7 @@ const STATUS: Record<string, [string, () => string]> = {
 const target = (s: Service) => `${s.target_host.includes(":") ? `[${s.target_host}]` : s.target_host}:${s.target_port}`;
 
 function Services({ st, act, refresh }: { st: TStatus; act: Act; refresh: () => void }) {
-  const [editing, setEditing] = useState<Service | null>(null);
+  const [editing, setEditing] = useState<{ s: Service; base?: Service } | null>(null);
   const [held, setHeld] = useState<ServiceStatus | null>(null);
   const toast = useToast();
   const plain = ({ id, name, type, hostname, target_host, target_port, access, enabled }: Service): Service => ({ id, name, type, hostname, target_host, target_port, access, enabled });
@@ -170,10 +177,10 @@ function Services({ st, act, refresh }: { st: TStatus; act: Act; refresh: () => 
   };
   const toggle = async (s: Service) => {
     try {
-      await api(`${ROOT}/services`, { body: { service: { ...plain(s), enabled: !s.enabled } } });
+      await api(`${ROOT}/services`, { body: { service: { ...plain(s), enabled: !s.enabled }, base: plain(s) } });
     } catch (e) {
-      // Turning on a service that opens the router itself asks first.
-      if (e instanceof ApiError && e.body?.code === "confirm_management") setEditing({ ...plain(s), enabled: true });
+      // Turning on a risky service asks first, in the editor.
+      if (asksFirst(e)) setEditing({ s: { ...plain(s), enabled: true }, base: plain(s) });
       else toast(failure(e), "error");
     } finally { refresh(); }
   };
@@ -185,7 +192,7 @@ function Services({ st, act, refresh }: { st: TStatus; act: Act; refresh: () => 
           <h2 className="card-title">{t("سرویس‌ها", "Services")}</h2>
           <p className="mt-0.5 text-xs text-ink-3">{t("تغییرها همان لحظه اعمال می‌شوند و در پنل ماهان تانل هم دیده می‌شوند.", "Changes take effect at once and also show in the Mahan Tunnel panel.")}</p>
         </div>
-        <button className="btn btn-primary btn-sm" onClick={() => setEditing({ id: "", name: "", type: "http", hostname: "", target_host: "", target_port: 80, access: "login_required", enabled: true })}><Icon name="plus" className="size-4" />{t("سرویس جدید", "New service")}</button>
+        <button className="btn btn-primary btn-sm" onClick={() => setEditing({ s: { id: "", name: "", type: "http", hostname: "", target_host: "", target_port: 80, access: "login_required", enabled: true } })}><Icon name="plus" className="size-4" />{t("سرویس جدید", "New service")}</button>
       </div>
       {!st.services.length ? <Empty title={t("هنوز سرویسی تعریف نشده", "No services yet")}>{t("مثلاً دوربین، NAS یا یک صفحه‌ی وب داخلی.", "For example a camera, a NAS or an internal web page.")}</Empty> : (
         <table className="w-full text-sm">
@@ -210,7 +217,7 @@ function Services({ st, act, refresh }: { st: TStatus; act: Act; refresh: () => 
                   <td className="px-4 py-2"><input type="checkbox" className="size-4 accent-[var(--accent)]" checked={s.enabled} onChange={() => toggle(s)} aria-label={t(`فعال بودن ${s.name}`, `${s.name} enabled`)} /></td>
                   <td className="whitespace-nowrap px-4 py-2 text-end">
                     <button className="icon-btn" title={t("آزمایش آدرس داخلی", "Test the internal address")} aria-label={t("آزمایش آدرس داخلی", "Test the internal address")} onClick={() => test(s)}><Icon name="pulse" className="size-4" /></button>
-                    <button className="icon-btn" title={t("ویرایش", "Edit")} aria-label={t("ویرایش", "Edit")} onClick={() => setEditing(plain(s))}><Icon name="edit" className="size-4" /></button>
+                    <button className="icon-btn" title={t("ویرایش", "Edit")} aria-label={t("ویرایش", "Edit")} onClick={() => setEditing({ s: plain(s), base: plain(s) })}><Icon name="edit" className="size-4" /></button>
                     <ConfirmButton className="icon-btn text-talk" question={t(`سرویس «${s.name}» حذف شود؟ از پنل هم پاک می‌شود.`, `Delete “${s.name}”? It is removed from the panel too.`)} onConfirm={() => act("del", `/services/${s.id}`, undefined, undefined, "DELETE")}><Icon name="trash" className="size-4" /></ConfirmButton>
                   </td>
                 </tr>
@@ -219,12 +226,12 @@ function Services({ st, act, refresh }: { st: TStatus; act: Act; refresh: () => 
           </tbody>
         </table>
       )}
-      {editing && <Editor init={editing} domain={st.domain} onClose={() => { setEditing(null); refresh(); }} />}
+      {editing && <Editor init={editing.s} base={editing.base} domain={st.domain} onClose={() => { setEditing(null); refresh(); }} />}
       {held && (
-        <Modal open onClose={() => setHeld(null)} title={t("این سرویس خود روتر را باز می‌کند", "This service opens the router itself")}
+        <Modal open onClose={() => setHeld(null)} title={t("این سرویس تأیید شما را لازم دارد", "This service needs your approval")}
           footer={<><button className="btn" onClick={() => setHeld(null)}>{t("فعلاً نه", "Not now")}</button>
-            <button className="btn btn-danger" onClick={async () => { if (await act("ok", `/services/${held.id}/confirm`, { target: target(held) })) setHeld(null); }}>{t("خطر را می‌پذیرم، باز شود", "I accept the risk, open it")}</button></>}>
-          <RouterWarning s={held} />
+            <button className="btn btn-danger" onClick={async () => { if (await act("ok", `/services/${held.id}/confirm`, { consent: held.consent })) setHeld(null); }}>{t("خطر را می‌پذیرم، باز شود", "I accept the risk, open it")}</button></>}>
+          <RiskWarning s={held} outside={held.risk === "outside"} />
           <p className="mt-3 text-sm">{t("این سرویس از پنل ماهان تانل آمده و تا تأیید شما منتشر نمی‌شود. اگر شما آن را نساخته‌اید، حذفش کنید و رمز پنل را عوض کنید.", "It was added in the Mahan Tunnel panel and is not published until you approve it. If you did not add it, delete it and change your panel password.")}</p>
         </Modal>
       )}
@@ -232,7 +239,13 @@ function Services({ st, act, refresh }: { st: TStatus; act: Act; refresh: () => 
   );
 }
 
-function RouterWarning({ s }: { s: Service }) {
+function RiskWarning({ s, outside }: { s: Service; outside: boolean }) {
+  if (outside) return (
+    <div className="flex items-start gap-2 rounded-lg border border-talk/30 bg-talk-soft p-3 text-sm text-talk" role="alert">
+      <Icon name="alert" className="mt-0.5 size-4 shrink-0" />
+      <div>{t("آدرس ", "The address ")}<Ltr className="mono">{target(s)}</Ltr>{t(" در شبکه‌ی داخلی نیست و از پورت WAN می‌گذرد؛ مثلاً مودم جلوی روتر یا دستگاهی در شبکه‌ی اپراتور. فقط اگر این دستگاه مال خودتان است ادامه دهید.", " is not in the internal network. It is reached through the WAN port, for example the modem in front of the router or a device in the provider's network. Continue only if the device is yours.")}</div>
+    </div>
+  );
   return (
     <div className="flex items-start gap-2 rounded-lg border border-talk/30 bg-talk-soft p-3 text-sm text-talk" role="alert">
       <Icon name="alert" className="mt-0.5 size-4 shrink-0" />
@@ -241,13 +254,13 @@ function RouterWarning({ s }: { s: Service }) {
   );
 }
 
-function Editor({ init, domain, onClose }: { init: Service; domain: string; onClose: () => void }) {
+function Editor({ init, base, domain, onClose }: { init: Service; base?: Service; domain: string; onClose: () => void }) {
   const [s, setS] = useState(init);
-  const [warn, setWarn] = useState(false);
+  const [warn, setWarn] = useState("");
   const [error, setError] = useState("");
   const [result, setResult] = useState("");
   const [busy, setBusy] = useState(false);
-  const set = (p: Partial<Service>) => { setS((x) => ({ ...x, ...p })); setWarn(false); setError(""); setResult(""); };
+  const set = (p: Partial<Service>) => { setS((x) => ({ ...x, ...p })); setWarn(""); setError(""); setResult(""); };
   const type = (v: string) => set({ type: v, ...(v === "tcp" ? { access: "login_required" } : {}), ...([80, 443].includes(s.target_port) ? { target_port: v === "https" ? 443 : 80 } : {}) });
   // The router checks all of this again; here it is only quicker feedback.
   const bad = !s.name.trim() ? t("نام را وارد کنید.", "Enter a name.")
@@ -258,10 +271,10 @@ function Editor({ init, domain, onClose }: { init: Service; domain: string; onCl
     if (bad) { setError(bad); return; }
     setBusy(true);
     try {
-      await api(`${ROOT}/services`, { body: { service: { ...s, name: s.name.trim() }, confirm } });
+      await api(`${ROOT}/services`, { body: { service: { ...s, name: s.name.trim() }, base, confirm } });
       onClose();
     } catch (e) {
-      if (e instanceof ApiError && e.body?.code === "confirm_management") setWarn(true);
+      if (asksFirst(e)) setWarn(e.body.code);
       else setError(failure(e));
     } finally { setBusy(false); }
   };
@@ -296,7 +309,7 @@ function Editor({ init, domain, onClose }: { init: Service; domain: string; onCl
         </div>
         <Check label={t("فعال", "Enabled")} checked={s.enabled} onChange={(v) => set({ enabled: v })} />
         {error && <div className="text-sm text-talk" role="alert">{error}</div>}
-        {warn && <RouterWarning s={s} />}
+        {warn && <RiskWarning s={s} outside={warn === "confirm_outside"} />}
       </div>
     </Modal>
   );

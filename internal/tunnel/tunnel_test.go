@@ -84,25 +84,43 @@ func TestValidate(t *testing.T) {
 	}
 }
 
-func TestVerdictRouter(t *testing.T) {
-	own := []netip.Addr{netip.MustParseAddr("192.168.88.1")}
-	for _, h := range []string{"192.168.88.1", "127.0.0.1", "::1", "::ffff:192.168.88.1"} {
-		s := svc(func(s *Service) { s.TargetHost = h; s.TargetPort = 443 })
-		if st, _ := verdict(&s, own, nil); st != svcHeld {
-			t.Errorf("%s: %q, want held", h, st)
+func TestVerdictRisk(t *testing.T) {
+	a := netip.MustParseAddr
+	n := network{own: []netip.Addr{a("192.168.88.1"), a("100.64.5.5")}, wan: a("100.64.5.5"), source: func(x netip.Addr) netip.Addr {
+		if netip.MustParsePrefix("192.168.88.0/24").Contains(x) {
+			return a("192.168.88.1")
 		}
-		if st, _ := verdict(&s, own, map[string]string{s.ID: s.Target()}); st != "" {
+		return a("100.64.5.5")
+	}}
+	for h, risk := range map[string]string{"192.168.88.1": riskRouter, "127.0.0.1": riskRouter, "::1": riskRouter, "::ffff:192.168.88.1": riskRouter,
+		"100.64.5.5": riskRouter, "100.64.5.1": riskOutside, "10.0.0.1": riskOutside} {
+		s := svc(func(s *Service) { s.TargetHost = h; s.TargetPort = 443; s.Access = AccessLogin })
+		if st, _ := verdict(&s, n, nil); st != svcHeld || n.risk(&s) != risk {
+			t.Errorf("%s: %q %q, want held, %s", h, st, n.risk(&s), risk)
+		}
+		ok := map[string]string{s.ID: s.consent()}
+		if st, _ := verdict(&s, n, ok); st != "" {
 			t.Errorf("%s: %q after the confirmation", h, st)
 		}
-		c := s
-		c.TargetPort = 22 // the confirmation was for another port
-		if st, _ := verdict(&c, own, map[string]string{s.ID: s.Target()}); st != svcHeld {
-			t.Errorf("%s: a changed port kept its confirmation", h)
+		for what, m := range map[string]func(*Service){"port": func(s *Service) { s.TargetPort = 22 }, "access": func(s *Service) { s.Access = AccessPublic }, "type": func(s *Service) { s.Type = TypeHTTPS }} {
+			c := s
+			m(&c)
+			if st, _ := verdict(&c, n, ok); st != svcHeld {
+				t.Errorf("%s: a changed %s kept its confirmation", h, what)
+			}
+		}
+		s.Enabled = false
+		if st, _ := verdict(&s, n, nil); st != svcDisabled {
+			t.Errorf("%s: switched off: %q", h, st)
 		}
 	}
-	s := svc(nil)
-	if st, _ := verdict(&s, own, nil); st != "" {
+	s := svc(func(s *Service) { s.TargetHost = "192.168.88.50" })
+	if st, _ := verdict(&s, n, nil); st != "" {
 		t.Errorf("LAN device: %q", st)
+	}
+	n.own = nil // the system did not answer
+	if st, _ := verdict(&s, n, nil); st != svcHeld {
+		t.Error("published without knowing the router's own addresses")
 	}
 }
 
@@ -249,6 +267,19 @@ func TestClientErrors(t *testing.T) {
 	defer other.Close()
 	if got := code(apiFor(t, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other.URL, 307) })); got != CodeBadResponse || leaked {
 		t.Errorf("redirect: %q leaked=%v", got, leaked)
+	}
+
+	// Every request has its own connection: one that died with the old WAN
+	// address must not hold up the next request.
+	conns := map[string]bool{}
+	c := apiFor(t, func(w http.ResponseWriter, r *http.Request) { conns[r.RemoteAddr] = true; _, _ = w.Write([]byte("{}")) })
+	for range 3 {
+		if got := code(c); got != "" {
+			t.Fatal(got)
+		}
+	}
+	if len(conns) != 3 {
+		t.Errorf("3 requests used %d connections", len(conns))
 	}
 
 	// A certificate from an unknown authority is refused before anything is sent.

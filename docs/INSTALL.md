@@ -674,6 +674,7 @@ minute.
 
 - **A service on the router itself** (its own panel or SSH) shows a warning
   first. Only accept it if you really need it, and use a strong password.
+  An address on the WAN side, such as the modem in front, asks too.
 - **When the subscription ends**, the services stop after the grace period.
   They come back by themselves after you renew.
 - **New hardware:** the key of the router is not in backups. Make a new token

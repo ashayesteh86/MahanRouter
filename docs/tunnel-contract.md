@@ -76,7 +76,7 @@ POST /status      {"router_version": "0.9.0", "uptime_seconds": 86400, "revision
 - `subscription_expires_at` is the end of the paid period, `grace_until` the end of the grace period.
 - `tunnel.host` must be `TUNNEL_DOMAIN` or a name below it; the router refuses any other.
 - The router reports status every 60 seconds. When the returned `revision` differs from its own, it fetches `/services` again.
-- `held` means the service points at the router's own management UI and waits for the owner to confirm it on the router.
+- `held` means the service points at the router itself or out of its WAN port, and waits for the owner to confirm it on the router. A service that was not checked yet is left out.
 - `invalid` means the router refuses the service, for example because `target_host` is not an internal IP address. `target_host` is always an IP address, never a name.
 
 Errors: `{"code": "...", "message": "..."}` with codes `invalid_token`, `token_expired`, `token_already_used`, `device_revoked`, `subscription_expired`, `hostname_taken`, `hostname_not_verified`, `plan_limit`, `region_not_allowed`, `account_suspended`, `rate_limited`, `ddns_not_public`, `invalid_request`, `session_expired`, `not_found`.

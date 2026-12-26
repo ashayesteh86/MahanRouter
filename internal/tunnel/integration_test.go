@@ -74,7 +74,7 @@ func boot(t *testing.T, s *mocktunnel.Server, dir string, mod func(*Options)) *r
 		},
 		FrpsAddr: "127.0.0.1", Env: []string{"SSL_CERT_FILE=" + s.CAFile, "SSL_CERT_DIR=/nonexistent"},
 		MinBackoff: 50 * time.Millisecond, MaxBackoff: 400 * time.Millisecond, Report: 200 * time.Millisecond,
-		OwnAddrs: func() []netip.Addr { return nil }, WANAddr: func() netip.Addr { return netip.MustParseAddr("100.64.3.4") }}
+		OwnAddrs: func() []netip.Addr { return []netip.Addr{netip.MustParseAddr("192.0.2.10")} }, WANAddr: func() netip.Addr { return netip.MustParseAddr("100.64.3.4") }}
 	if mod != nil {
 		mod(&o)
 	}
@@ -87,7 +87,13 @@ func boot(t *testing.T, s *mocktunnel.Server, dir string, mod func(*Options)) *r
 	go func() { a.Run(ctx); close(done) }()
 	var once sync.Once
 	r := &router{Agent: a, dir: dir, log: log, stop: func() { once.Do(func() { cancel(); <-done }) }}
-	t.Cleanup(r.stop)
+	t.Cleanup(func() {
+		if t.Failed() {
+			frps, _ := os.ReadFile(filepath.Join(s.Dir, "frps.log"))
+			t.Logf("status %s\nagent log:\n%s\nfrps log:\n%s", mustJSON(a.Status()), log, frps)
+		}
+		r.stop()
+	})
 	return r
 }
 
@@ -165,21 +171,21 @@ func TestEnrollConnectServices(t *testing.T) {
 	// Add: http and https targets, visible from outside. 127.0.0.1 stands
 	// for the LAN here, so it takes the confirmation.
 	ip, port := device(t, "plain", false)
-	wantCode(t, r.PutService(t.Context(), web("", "a."+domain, ip, port), false), CodeNeedsConfirm)
-	if err := r.PutService(t.Context(), web("", "a."+domain, ip, port), true); err != nil {
+	wantCode(t, r.PutService(t.Context(), web("", "a."+domain, ip, port), nil, false), CodeNeedsConfirm)
+	if err := r.PutService(t.Context(), web("", "a."+domain, ip, port), nil, true); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "http service", visits(s, "a."+domain, "plain"))
 	ip2, port2 := device(t, "secure", true)
 	sec := web(NewUUID(), "b."+domain, ip2, port2)
 	sec.Type = TypeHTTPS
-	if err := r.PutService(t.Context(), sec, true); err != nil {
+	if err := r.PutService(t.Context(), sec, nil, true); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "https service", visits(s, "b."+domain, "secure"))
 	raw := web(NewUUID(), "c."+domain, ip, port)
 	raw.Type, raw.Access = TypeTCP, AccessLogin
-	if err := r.PutService(t.Context(), raw, true); err != nil {
+	if err := r.PutService(t.Context(), raw, nil, true); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "all online", func() bool {
@@ -196,11 +202,11 @@ func TestEnrollConnectServices(t *testing.T) {
 	}
 
 	// Errors of the server reach the page.
-	wantCode(t, r.PutService(t.Context(), web("", "a."+domain, "192.168.7.7", 80), false), CodeHostnameTaken)
+	wantCode(t, r.PutService(t.Context(), web("", "a."+domain, "192.168.7.7", 80), nil, false), CodeHostnameTaken)
 
 	// Edit from the router and from the customer's panel.
 	sec.Enabled = false
-	if err := r.PutService(t.Context(), sec, false); err != nil { // same target: no second question
+	if err := r.PutService(t.Context(), sec, nil, false); err != nil { // same target: no second question
 		t.Fatal(err)
 	}
 	eventually(t, "disabled service is gone", func() bool { c, _, _ := s.Visit(t.Context(), "b."+domain); return c == 404 })
@@ -219,8 +225,8 @@ func TestEnrollConnectServices(t *testing.T) {
 	}
 	for _, x := range r.Status().Services {
 		if x.Name == "From panel" {
-			wantCode(t, r.ConfirmService(x.ID, "127.0.0.1:1"), CodeNotFound)
-			if err := r.ConfirmService(x.ID, x.Target()); err != nil {
+			wantCode(t, r.ConfirmService(x.ID, "127.0.0.1:1 http public"), CodeChanged)
+			if err := r.ConfirmService(x.ID, x.Consent); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -284,7 +290,7 @@ func TestServerRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	ip, port := device(t, "plain", false)
-	if err := r.PutService(t.Context(), web("", "a."+domain, ip, port), true); err != nil {
+	if err := r.PutService(t.Context(), web("", "a."+domain, ip, port), nil, true); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "service", visits(s, "a."+domain, "plain"))
@@ -324,7 +330,7 @@ func TestStaleConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	ip, port := device(t, "plain", false)
-	if err := r.PutService(t.Context(), web("", "a."+domain, ip, port), true); err != nil {
+	if err := r.PutService(t.Context(), web("", "a."+domain, ip, port), nil, true); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "service", visits(s, "a."+domain, "plain"))
@@ -347,7 +353,7 @@ func TestExpiredSubscription(t *testing.T) {
 		t.Fatal(err)
 	}
 	ip, port := device(t, "plain", false)
-	if err := r.PutService(t.Context(), web("", "a."+domain, ip, port), true); err != nil {
+	if err := r.PutService(t.Context(), web("", "a."+domain, ip, port), nil, true); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "service", visits(s, "a."+domain, "plain"))
@@ -373,9 +379,10 @@ func TestRevokedAndMoved(t *testing.T) {
 	old.wait(t, StateConnected)
 	s.Revoke(d)
 	old.waitErr(t, CodeDeviceRevoked)
+	time.Sleep(300 * time.Millisecond)
 	n := len(s.Requests())
 	time.Sleep(time.Second)
-	if len(s.Requests()) > n+4 {
+	if len(s.Requests()) > n {
 		t.Error("a revoked router keeps asking")
 	}
 
@@ -507,4 +514,159 @@ func TestTunnelCertificate(t *testing.T) {
 	if s.State(d).Logins != 0 {
 		t.Error("frpc logged in to a server it did not verify")
 	}
+}
+
+func panelService(id, host, ip string, port int, access string) map[string]any {
+	return map[string]any{"id": id, "name": "From panel", "type": "http", "hostname": host + "." + domain, "target_host": ip, "target_port": port,
+		"access": access, "enabled": true}
+}
+
+func (r *router) service(id string) ServiceStatus {
+	for _, x := range r.Status().Services {
+		if x.ID == id {
+			return x
+		}
+	}
+	return ServiceStatus{}
+}
+
+// TestHeldService: what the server's panel adds on the router itself.
+func TestHeldService(t *testing.T) {
+	s := server(t)
+	r := boot(t, s, t.TempDir(), nil)
+	d, tok := s.NewDevice("Office")
+	if err := r.Enroll(t.Context(), tok); err != nil {
+		t.Fatal(err)
+	}
+	r.wait(t, StateConnected)
+	_, port := device(t, "plain", false)
+	id := NewUUID()
+	held := func() bool { return r.service(id).Status == svcHeld }
+
+	// Another spelling of the address can be confirmed too.
+	s.SetService(d, panelService(id, "p", "::ffff:127.0.0.1", port, AccessLogin))
+	eventually(t, "held", held)
+	if x := r.service(id); x.Risk != riskRouter {
+		t.Errorf("risk %q", x.Risk)
+	}
+
+	// Switching it off needs no consent and gives none.
+	off := r.service(id).Service
+	off.Enabled = false
+	if err := r.PutService(t.Context(), off, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	off.Enabled = true
+	wantCode(t, r.PutService(t.Context(), off, nil, false), CodeNeedsConfirm)
+	s.SetService(d, panelService(id, "p", "::ffff:127.0.0.1", port, AccessLogin))
+	eventually(t, "held again", held)
+	if err := r.ConfirmService(id, r.service(id).Consent); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "published", visits(s, "p."+domain, "plain"))
+
+	// The consent was for a login. Opening it to everyone asks again, and
+	// changing it back does not revive the old consent.
+	s.SetService(d, panelService(id, "p", "::ffff:127.0.0.1", port, AccessPublic))
+	eventually(t, "held after the login was dropped", held)
+	eventually(t, "not published", func() bool { c, _, err := s.Visit(t.Context(), "p."+domain); return err == nil && c != 200 })
+	s.SetService(d, panelService(id, "p", "::ffff:127.0.0.1", port, AccessLogin))
+	eventually(t, "the change arrived", func() bool { return r.service(id).Access == AccessLogin })
+	if !held() {
+		t.Error("an old consent came back")
+	}
+}
+
+// TestDisconnectNow: nothing the server does delays a disconnect.
+func TestDisconnectNow(t *testing.T) {
+	s := server(t)
+	r := boot(t, s, t.TempDir(), nil)
+	_, tok := s.NewDevice("Office")
+	if err := r.Enroll(t.Context(), tok); err != nil {
+		t.Fatal(err)
+	}
+	ip, port := device(t, "plain", false)
+	if err := r.PutService(t.Context(), web("", "a."+domain, ip, port), nil, true); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "service", visits(s, "a."+domain, "plain"))
+	release := s.Hang() // the API takes requests and does not answer
+	defer release()
+	time.Sleep(400 * time.Millisecond) // a report is waiting now
+	go func() { _ = r.PutService(context.Background(), web("", "x."+domain, "192.168.7.7", 80), nil, false) }()
+	time.Sleep(50 * time.Millisecond)
+	start := time.Now()
+	if err := r.SetConnect(false); err != nil {
+		t.Fatal(err)
+	}
+	r.wait(t, StateOff)
+	if c, _, _ := s.Visit(t.Context(), "a."+domain); c == 200 {
+		t.Error("still published")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("the disconnect took %v", d)
+	}
+}
+
+// TestPanelChanges: changes made on the server arrive while the tunnel is
+// off, and the router does not overwrite them.
+func TestPanelChanges(t *testing.T) {
+	s := server(t)
+	r := boot(t, s, t.TempDir(), nil)
+	d, tok := s.NewDevice("Office")
+	if err := r.Enroll(t.Context(), tok); err != nil {
+		t.Fatal(err)
+	}
+	r.wait(t, StateConnected)
+	if err := r.SetConnect(false); err != nil {
+		t.Fatal(err)
+	}
+	r.wait(t, StateOff)
+	id := NewUUID()
+	s.SetService(d, panelService(id, "n", "192.168.7.7", 80, AccessLogin))
+	eventually(t, "a new service while off", func() bool { return r.service(id).Name != "" })
+
+	shown := r.service(id).Service
+	s.SetService(d, panelService(id, "n", "192.168.7.8", 80, AccessLogin))
+	shown.Name = "Renamed"
+	base := r.service(id).Service
+	base.TargetHost = "192.168.7.7" // the page is a moment behind, whether or not the agent already knows
+	wantCode(t, r.PutService(t.Context(), shown, &base, false), CodeChanged)
+	if got := s.State(d).Services[0]["target_host"]; got != "192.168.7.8" {
+		t.Errorf("the panel's change was overwritten: %v", got)
+	}
+	now := r.service(id).Service
+	next := now
+	next.Name = "Renamed"
+	if err := r.PutService(t.Context(), next, &now, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.State(d).Services[0]["name"]; got != "Renamed" {
+		t.Errorf("name %v", got)
+	}
+}
+
+// TestLostControlPort: another program took the local port that was chosen
+// for frpc's control interface. The agent notices and starts over.
+func TestLostControlPort(t *testing.T) {
+	s := server(t)
+	dir := t.TempDir()
+	// The first start of frpc listens somewhere else than the agent thinks.
+	wrap := filepath.Join(dir, "frpc.sh")
+	script := fmt.Sprintf("#!/bin/sh\nif [ ! -e %[1]s/ran ]; then : > %[1]s/ran; sed '/webServer/,/}/s/\"port\": [0-9]*/\"port\": %[2]s/' \"$2\" > %[1]s/other.json; exec %[3]s -c %[1]s/other.json; fi\nexec %[3]s \"$@\"\n",
+		dir, mocktunnel.FreePort()[len("127.0.0.1:"):], program(t, "frpc"))
+	if err := os.WriteFile(wrap, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := boot(t, s, t.TempDir(), func(o *Options) { o.Frpc = wrap })
+	_, tok := s.NewDevice("Office")
+	if err := r.Enroll(t.Context(), tok); err != nil {
+		t.Fatal(err)
+	}
+	r.wait(t, StateConnected)
+	ip, port := device(t, "plain", false)
+	if err := r.PutService(t.Context(), web("", "a."+domain, ip, port), nil, true); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "service", visits(s, "a."+domain, "plain"))
 }

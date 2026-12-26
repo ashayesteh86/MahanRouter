@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"net"
 	"net/netip"
 	"syscall"
 	"time"
@@ -78,23 +77,31 @@ func (d *ddnsState) status(on bool) DDNSStatus {
 	return s
 }
 
-// wanAddr is the router's own IPv4 address towards the internet. Connecting
-// a UDP socket only asks the kernel for the route; nothing is sent.
-func wanAddr() netip.Addr {
-	c, err := net.Dial("udp4", "192.0.2.1:9")
-	if err != nil {
-		return netip.Addr{}
-	}
-	defer c.Close()
-	ap, _ := netip.ParseAddrPort(c.LocalAddr().String())
-	return ap.Addr().Unmap()
-}
+// wanAddr is the router's own IPv4 address towards the internet.
+func wanAddr() netip.Addr { return sourceAddr(netip.MustParseAddr("192.0.2.1")) }
 
 // background follows the WAN address, keeps the DDNS record current and
-// loads the service list while the tunnel is off.
+// refreshes the service list while there is no tunnel to do it.
 func (a *Agent) background(ctx context.Context) {
-	var next time.Time
+	var next, nextList time.Time
 	var last netip.Addr
+	var lastID *identity
+	// after is when to try again; a server that refuses the device is not
+	// asked every minute.
+	after := func(err error, ok time.Duration) time.Time {
+		if err == nil {
+			return time.Now().Add(ok)
+		}
+		switch c := asError(err).Code; {
+		case c == CodeDDNSNotPublic:
+			return time.Now().Add(ok)
+		case c == CodeDeviceRevoked:
+			return time.Now().Add(time.Hour)
+		case blocked(c):
+			return time.Now().Add(5 * time.Minute)
+		}
+		return time.Now().Add(time.Minute)
+	}
 	t := time.NewTicker(min(15*time.Second, a.opt.Report))
 	defer t.Stop()
 	for {
@@ -103,31 +110,42 @@ func (a *Agent) background(ctx context.Context) {
 		if a.dd.wan != wan {
 			a.dd.wan, a.dd.seen = wan, netip.Addr{}
 		}
-		on, id, noList := a.set.DDNS, a.id, a.list == nil
+		id, connected := a.id, a.state == StateConnected
 		a.mu.Unlock()
-		if a.enrolled(id) && (wan != last || time.Now().After(next)) {
-			last = wan
-			next = time.Now().Add(time.Hour)
-			if err := a.updateDDNS(ctx, on); err != nil && asError(err).Code != CodeDDNSNotPublic {
-				next = time.Now().Add(time.Minute)
+		if id != lastID {
+			lastID, next, nextList = id, time.Time{}, time.Time{}
+		}
+		if a.enrolled(id) {
+			if wan != last || time.Now().After(next) {
+				last = wan
+				next = after(a.refreshDDNS(ctx), time.Hour)
 			}
-			if noList && a.wanted() == nil {
-				_ = a.fetch(ctx)
+			if !connected && time.Now().After(nextList) {
+				nextList = after(a.fetch(ctx), a.opt.Report)
 			}
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-a.kick:
-			next = time.Time{}
+			next, nextList = time.Time{}, time.Time{}
 		case <-t.C:
 		}
 	}
 }
 
+func (a *Agent) refreshDDNS(ctx context.Context) error {
+	a.ddMu.Lock()
+	defer a.ddMu.Unlock()
+	a.mu.Lock()
+	on := a.set.DDNS // read under ddMu: it may just have been turned off
+	a.mu.Unlock()
+	return a.updateDDNS(ctx, on)
+}
+
 // updateDDNS asks how the server sees this router and, with set, points the
 // record here. It never does so from behind a NAT: the record would lead
-// to somebody else's address.
+// to somebody else's address. a.ddMu held.
 func (a *Agent) updateDDNS(ctx context.Context, set bool) error {
 	id := a.identity()
 	var r *ddnsReply
@@ -154,7 +172,7 @@ func (a *Agent) updateDDNS(ctx context.Context, set bool) error {
 		return err
 	}
 	a.dd.err = nil
-	if err != nil && set {
+	if err != nil && a.set.DDNS {
 		a.dd.err = asError(err)
 	}
 	if r != nil {
@@ -168,25 +186,26 @@ func (a *Agent) updateDDNS(ctx context.Context, set bool) error {
 
 // SetDDNS turns the DDNS record on or off.
 func (a *Agent) SetDDNS(ctx context.Context, on bool) error {
-	a.opMu.Lock()
-	defer a.opMu.Unlock()
+	a.ddMu.Lock()
+	defer a.ddMu.Unlock()
+	id := a.identity()
 	if on {
 		if err := a.updateDDNS(ctx, true); err != nil {
-			a.mu.Lock()
-			if !a.set.DDNS {
-				a.dd.err = nil // still off: the answer to the click is enough
-			}
-			a.mu.Unlock()
 			return err
 		}
-		return a.change(func(s *settings) { s.DDNS = true })
+	} else {
+		err := a.withSession(ctx, func(tok string) error { _, err := a.api.ddns(ctx, "DELETE", tok); return err })
+		if err != nil && !blocked(asError(err).Code) {
+			return err // keep it on: the record still exists
+		}
 	}
-	err := a.withSession(ctx, func(tok string) error { _, err := a.api.ddns(ctx, "DELETE", tok); return err })
-	if err != nil && !blocked(asError(err).Code) {
-		return err // keep it on: the record still exists
+	if a.identity() != id {
+		return errf(CodeNotEnrolled, "the device was changed meanwhile")
 	}
-	a.mu.Lock()
-	a.dd.err, a.dd.last.IP, a.dd.last.UpdatedAt = nil, "", nil
-	a.mu.Unlock()
-	return a.change(func(s *settings) { s.DDNS = false })
+	if !on {
+		a.mu.Lock()
+		a.dd.err, a.dd.last.IP, a.dd.last.UpdatedAt = nil, "", nil
+		a.mu.Unlock()
+	}
+	return a.change(func(s *settings) { s.DDNS = on })
 }

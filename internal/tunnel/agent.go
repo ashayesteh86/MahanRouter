@@ -37,6 +37,7 @@ type Options struct {
 	Report     time.Duration
 	OwnAddrs   func() []netip.Addr
 	WANAddr    func() netip.Addr
+	Source     func(netip.Addr) netip.Addr
 }
 
 // Connection states shown in the panel.
@@ -57,7 +58,10 @@ type Agent struct {
 	apply chan struct{} // the services changed
 	kick  chan struct{} // look at DDNS now
 
-	opMu   sync.Mutex // one change from the panel at a time
+	// opMu lets one enrollment or service edit run at a time. It is held
+	// during calls to the server, so disconnecting never takes it.
+	opMu   sync.Mutex
+	ddMu   sync.Mutex // one DDNS call at a time
 	sessMu sync.Mutex // one login at a time
 
 	mu        sync.Mutex
@@ -66,6 +70,7 @@ type Agent struct {
 	sess      *session
 	info      *session // last session, for the subscription dates
 	list      *ServiceList
+	edits     int // local service edits, to drop lists that were read before one
 	state     string
 	err       *Error
 	retryAt   time.Time
@@ -95,6 +100,9 @@ func New(o Options) (*Agent, error) {
 	if o.WANAddr == nil {
 		o.WANAddr = wanAddr
 	}
+	if o.Source == nil {
+		o.Source = sourceAddr
+	}
 	if o.APIBase == "" {
 		o.APIBase = "https://api." + o.Domain
 	}
@@ -122,6 +130,8 @@ func poke(c chan struct{}) {
 func (a *Agent) enrolled(id *identity) bool {
 	return a.opt.Domain != "" && id.DeviceID != "" && id.Domain == a.opt.Domain
 }
+
+func (a *Agent) network() network { return network{a.opt.OwnAddrs(), a.opt.WANAddr(), a.opt.Source} }
 
 func (a *Agent) identity() *identity {
 	a.mu.Lock()
@@ -303,23 +313,41 @@ func (a *Agent) connect(ctx context.Context, id *identity) (up time.Duration, er
 	}
 	start := time.Now()
 	a.setConn(StateConnected, nil, 0)
+	poke(a.kick)
 	a.opt.Log.Info("tunnel connected", "server", s.Tunnel.Host, "services", len(proxies))
 
 	current := mustJSON(proxies)
 	sync := func() {
 		p := a.proxies()
 		if j := mustJSON(p); j != current {
-			if err := f.reload(ctx, p); err != nil {
-				a.opt.Log.Warn("services not reloaded", "err", err)
-				return // tried again on the next round
+			err := f.reload(ctx, p)
+			if err == nil {
+				current = j
+				return
 			}
-			current = j
+			a.opt.Log.Warn("services not reloaded", "err", err) // tried again on the next round
 		}
 	}
+	// Everything that waits for the server or for targets runs beside this
+	// loop, so a disconnect or a changed service takes effect at once.
+	wctx, cancel := context.WithCancel(ctx)
+	round := make(chan error, 1)
+	busy := false
+	lost := 0         // rounds in a row without frpc's control interface
+	var control error // of the last round; read after it ended
+	defer func() {
+		cancel()
+		if busy {
+			<-round
+		}
+	}()
+	defer f.stop() // before waiting for the round
 	tick := time.NewTicker(min(time.Second, a.opt.Report))
 	defer tick.Stop()
-	report := time.Now()
-	var renew time.Time
+	next := time.Now()
+	// After a change frpc needs a moment to register the services: look a
+	// few times in short order.
+	quick := 3
 	for {
 		select {
 		case <-ctx.Done():
@@ -332,29 +360,37 @@ func (a *Agent) connect(ctx context.Context, id *identity) (up time.Duration, er
 			}
 		case <-a.apply:
 			sync()
-			report = time.Now() // on the next tick
+			next, quick = time.Now(), 3
+		case err := <-round:
+			busy = false
+			if err != nil && blocked(asError(err).Code) {
+				// An expired subscription or a revoked device closes the
+				// tunnel here too; a server API that is briefly away does not.
+				return time.Since(start), err
+			}
+			if lost++; control == nil || errors.Is(control, errRejected) {
+				lost = 0
+			} else if lost >= 3 {
+				// Without it no change of a service gets through. Another
+				// program may have the port; a new run picks a new one.
+				return time.Since(start), errf(CodeTunnel, "the tunnel program does not answer")
+			}
+			sync() // also when one of the router's own addresses changed
 		case <-tick.C:
 			if a.wanted() != id {
 				return time.Since(start), nil
 			}
-			now := time.Now()
-			if now.After(renew) {
-				// The tunnel outlives a server API that is briefly away, but
-				// not a refusal: an expired subscription closes it here too.
-				if _, err := a.login(ctx, false); err != nil {
-					if blocked(asError(err).Code) {
-						return time.Since(start), err
-					}
-					renew = now.Add(15 * time.Second)
+			if !busy && time.Now().After(next) {
+				busy = true
+				next = time.Now().Add(a.opt.Report)
+				if quick > 0 {
+					quick--
+					next = time.Now().Add(min(3*time.Second, a.opt.Report))
 				}
-			}
-			if now.After(report) {
-				report = now.Add(a.opt.Report)
-				a.check(ctx, f)
-				if err := a.report(ctx); err != nil && blocked(asError(err).Code) {
-					return time.Since(start), err
-				}
-				sync() // also when one of the router's own addresses changed
+				go func() {
+					control = a.check(wctx, f)
+					round <- a.report(wctx) // renews the session when it is due
+				}()
 			}
 		}
 	}
@@ -367,24 +403,57 @@ func mustJSON(v any) string {
 
 // fetch reads the service list.
 func (a *Agent) fetch(ctx context.Context) error {
+	a.mu.Lock()
+	id, edits := a.id, a.edits
+	a.mu.Unlock()
 	return a.withSession(ctx, func(tok string) error {
 		l, err := a.api.services(ctx, tok)
 		if err != nil {
 			return err
 		}
-		a.setList(l)
+		a.mu.Lock()
+		old := a.id != id || a.edits != edits // answered before a change made here
+		a.mu.Unlock()
+		if !old {
+			a.setList(id, l)
+		}
 		return nil
 	})
 }
 
-func (a *Agent) setList(l *ServiceList) {
+// setList takes over a list from the server. A consent whose service is
+// gone or changed ends here, so changing it back asks again.
+func (a *Agent) setList(id *identity, l *ServiceList) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
+	if a.id != id {
+		a.mu.Unlock()
+		return
+	}
 	a.list = l
+	now := map[string]string{}
+	for _, s := range l.Services {
+		now[s.ID] = s.consent()
+	}
+	stale := false
+	for k, v := range a.set.Confirmed {
+		stale = stale || now[k] != v
+	}
+	a.mu.Unlock()
+	if stale {
+		if err := a.change(func(x *settings) {
+			for k, v := range x.Confirmed {
+				if now[k] != v {
+					delete(x.Confirmed, k)
+				}
+			}
+		}); err != nil {
+			a.opt.Log.Error("settings not saved", "err", err)
+		}
+	}
 }
 
-// Service status values in the panel; the contract's health values are the
-// same words except online (ok) and pending (ok until it was checked).
+// Service status values in the panel. The contract's health values are the
+// same words, except ok for online; pending is not reported.
 const (
 	svcOnline      = "online"
 	svcPending     = "pending"
@@ -396,31 +465,43 @@ const (
 )
 
 // verdict decides whether a service from the server may run here.
-func verdict(s *Service, own []netip.Addr, confirmed map[string]string) (status, detail string) {
+func verdict(s *Service, n network, confirmed map[string]string) (status, detail string) {
 	if err := s.Validate(); err != nil {
 		return svcInvalid, err.Error()
 	}
 	if !s.Enabled {
 		return svcDisabled, ""
 	}
-	if pointsAtRouter(s, own) && confirmed[s.ID] != s.Target() {
+	if confirmed[s.ID] != s.consent() && n.risk(s) != "" {
 		return svcHeld, ""
 	}
 	return "", ""
 }
 
-// proxies is what frpc should publish now.
-func (a *Agent) proxies() []obj {
-	own := a.opt.OwnAddrs()
+// runnable are the services that may be published now, each once.
+func (a *Agent) runnable() []Service {
+	n := a.network()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	out := []obj{}
+	var out []Service
 	seen := map[string]bool{}
 	for _, s := range a.services() {
-		if st, _ := verdict(&s, own, a.set.Confirmed); st == "" && !seen[s.ID] {
+		if st, _ := verdict(&s, n, a.set.Confirmed); st == "" && !seen[s.ID] {
 			seen[s.ID] = true
-			out = append(out, frpcProxy(s, a.secret(s.ID)))
+			out = append(out, s)
 		}
+	}
+	return out
+}
+
+// proxies is what frpc should publish now.
+func (a *Agent) proxies() []obj {
+	id := a.identity()
+	out := []obj{}
+	for _, s := range a.runnable() {
+		// The server replaces the stcp secret; it only has to be stable
+		// while the agent runs and unknown to others.
+		out = append(out, frpcProxy(s, secretFor(id, s.ID)))
 	}
 	return out
 }
@@ -432,53 +513,42 @@ func (a *Agent) services() []Service { // a.mu held
 	return a.list.Services
 }
 
-// secret is the stcp secret frpc needs to have. The server replaces it, so
-// it only has to be stable for a session and unknown to others.
-func (a *Agent) secret(id string) string { // a.mu held
-	return secretFor(a.id, id)
-}
-
-// check looks at the targets and at frpc's view of the services.
-func (a *Agent) check(ctx context.Context, f *frpc) {
-	own := a.opt.OwnAddrs()
-	a.mu.Lock()
-	var run []Service
-	for _, s := range a.services() {
-		if st, _ := verdict(&s, own, a.set.Confirmed); st == "" {
-			run = append(run, s)
-		}
-	}
-	a.mu.Unlock()
+// check looks at the targets and at frpc's view of the services. A service
+// is online only when frpc carries it and its target answers.
+func (a *Agent) check(ctx context.Context, f *frpc) (control error) {
+	run := a.runnable()
+	ps, control := f.proxies(ctx)
 	var wg sync.WaitGroup
 	var hmu sync.Mutex
-	health := map[string]string{}
-	limit := make(chan struct{}, 16)
+	health, errs := map[string]string{}, map[string]string{}
+	limit := make(chan struct{}, 64)
 	for _, s := range run {
 		wg.Go(func() {
 			limit <- struct{}{}
 			defer func() { <-limit }()
-			st := svcOnline
+			p, st := ps[s.ID], svcPending
 			if _, err := probe(ctx, s.TargetHost, s.TargetPort); err != nil {
 				st = svcUnreachable
+			} else if p.Status == "running" {
+				st = svcOnline
 			}
 			hmu.Lock()
+			defer hmu.Unlock()
 			health[s.ID] = st
-			hmu.Unlock()
+			if p.Err != "" {
+				errs[s.ID] = p.Err
+			}
 		})
 	}
 	wg.Wait()
-	errs := map[string]string{}
-	if ps, err := f.proxies(ctx); err == nil {
-		for id, p := range ps {
-			if p.Err != "" {
-				errs[id] = p.Err
-			}
-		}
-	}
 	lat := a.measure(ctx)
+	if ctx.Err() != nil {
+		return nil
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.health, a.proxyErrs, a.latency = health, errs, lat
+	return control
 }
 
 // probe opens a TCP connection to an internal target.
@@ -547,7 +617,9 @@ func (a *Agent) statusReport() statusReport {
 	for _, s := range st.Services {
 		h := s.Status
 		switch h {
-		case svcOnline, svcPending:
+		case svcPending:
+			continue // nothing to say yet
+		case svcOnline:
 			h = "ok"
 		case svcError:
 			h = svcUnreachable
@@ -572,8 +644,10 @@ type ServiceStatus struct {
 	Service
 	Status string `json:"status"`
 	Detail string `json:"detail,omitempty"`
-	// Router marks a target on the router itself.
-	Router bool `json:"router,omitempty"`
+	// Risk marks a target that needs the owner's consent; Consent is what
+	// the panel sends back to give it.
+	Risk    string `json:"risk,omitempty"`
+	Consent string `json:"consent,omitempty"`
 }
 
 // Status is everything the panel shows. It holds no key and no token.
@@ -597,7 +671,7 @@ type Status struct {
 
 // Status returns the current state.
 func (a *Agent) Status() Status {
-	own := a.opt.OwnAddrs()
+	n := a.network()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	tm := func(t time.Time) *time.Time {
@@ -625,8 +699,10 @@ func (a *Agent) Status() Status {
 		st.Revision = a.list.Revision
 	}
 	for _, s := range a.services() {
-		v := ServiceStatus{Service: s, Router: pointsAtRouter(&s, own)}
-		v.Status, v.Detail = verdict(&s, own, a.set.Confirmed)
+		v := ServiceStatus{Service: s}
+		if v.Status, v.Detail = verdict(&s, n, a.set.Confirmed); v.Status == svcHeld {
+			v.Risk, v.Consent = n.risk(&s), s.consent()
+		}
 		if v.Status == "" {
 			v.Status = svcPending
 			if a.state == StateConnected {
@@ -670,7 +746,7 @@ func (a *Agent) Enroll(ctx context.Context, token string) error {
 	a.mu.Lock()
 	a.id, a.sess, a.info, a.list = n, nil, nil, nil
 	a.mu.Unlock()
-	if err := a.change(func(s *settings) { s.Connect = true }); err != nil {
+	if err := a.change(func(s *settings) { s.Connect, s.Confirmed = true, map[string]string{} }); err != nil {
 		return err
 	}
 	a.opt.Log.Info("device enrolled", "device", did)
@@ -697,8 +773,6 @@ func (a *Agent) change(fn func(*settings)) error {
 
 // SetConnect opens or closes the tunnel and remembers it for the next start.
 func (a *Agent) SetConnect(on bool) error {
-	a.opMu.Lock()
-	defer a.opMu.Unlock()
 	if on && !a.enrolled(a.identity()) {
 		return errf(CodeNotEnrolled, "this router is not connected to an account yet")
 	}
@@ -712,8 +786,13 @@ func (a *Agent) SetConnect(on bool) error {
 // Remove forgets the device and its key. The next enrollment is a new
 // router to the server.
 func (a *Agent) Remove(ctx context.Context) error {
+	if err := a.SetConnect(false); err != nil { // first, and without waiting
+		return err
+	}
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
+	a.ddMu.Lock()
+	defer a.ddMu.Unlock()
 	a.mu.Lock()
 	ddns := a.set.DDNS && a.enrolled(a.id)
 	a.mu.Unlock()
@@ -742,8 +821,9 @@ func (a *Agent) Remove(ctx context.Context) error {
 }
 
 // PutService creates (empty id) or changes a service. confirm accepts a
-// target on the router itself.
-func (a *Agent) PutService(ctx context.Context, s Service, confirm bool) error {
+// target on the router itself or outside the LAN. base is the service as
+// the page showed it, for a change.
+func (a *Agent) PutService(ctx context.Context, s Service, base *Service, confirm bool) error {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
 	if s.ID == "" {
@@ -752,47 +832,84 @@ func (a *Agent) PutService(ctx context.Context, s Service, confirm bool) error {
 	if err := s.Validate(); err != nil {
 		return errf(CodeInvalidRequest, err.Error())
 	}
-	self := pointsAtRouter(&s, a.opt.OwnAddrs())
+	risk := a.network().risk(&s)
 	a.mu.Lock()
-	known := a.set.Confirmed[s.ID] == s.Target()
+	known := a.set.Confirmed[s.ID] == s.consent()
 	a.mu.Unlock()
-	if self && !known && !confirm {
+	// Switching a risky service off, or saving it switched off, is safe.
+	if s.Enabled && risk != "" && !known && !confirm {
+		if risk == riskOutside {
+			return errf(CodeOutside, "this address is not in the internal network")
+		}
 		return errf(CodeNeedsConfirm, "this service opens the router itself to the internet")
 	}
-	var l *ServiceList
-	err := a.withSession(ctx, func(tok string) (err error) {
-		l, err = a.api.putService(ctx, tok, s)
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	if self {
-		// Only what the owner saw is confirmed, whatever the server returns.
-		if err := a.change(func(x *settings) { x.Confirmed[s.ID] = s.Target() }); err != nil {
+	if base != nil {
+		if err := a.unchanged(ctx, s.ID, *base); err != nil {
 			return err
 		}
 	}
-	a.setList(l)
+	return a.edit(ctx, func(tok string) (*ServiceList, error) { return a.api.putService(ctx, tok, s) }, func(x *settings) {
+		// Only what the owner saw is confirmed, whatever the server returns.
+		if s.Enabled && risk != "" {
+			x.Confirmed[s.ID] = s.consent()
+		}
+	})
+}
+
+// unchanged refuses to overwrite a service that was changed in the
+// server's panel since the router's page showed it.
+func (a *Agent) unchanged(ctx context.Context, id string, shown Service) error {
+	if err := a.fetch(ctx); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, x := range a.services() {
+		if x.ID == id && x == shown {
+			return nil
+		}
+	}
+	poke(a.apply)
+	return errf(CodeChanged, "the service was changed in the panel meanwhile; look at it again")
+}
+
+// edit sends one change to the server and takes over the list it returns.
+// a.opMu held.
+func (a *Agent) edit(ctx context.Context, call func(token string) (*ServiceList, error), save func(*settings)) error {
+	id := a.identity()
+	count := func() { a.mu.Lock(); a.edits++; a.mu.Unlock() }
+	count()       // lists read before the change ...
+	defer count() // ... or while it ran are out of date
+	var l *ServiceList
+	if err := a.withSession(ctx, func(tok string) (err error) { l, err = call(tok); return err }); err != nil {
+		return err
+	}
+	if a.identity() != id {
+		return errf(CodeNotEnrolled, "the device was changed meanwhile")
+	}
+	if err := a.change(save); err != nil {
+		return err
+	}
+	a.setList(id, l)
 	poke(a.apply)
 	return nil
 }
 
-// ConfirmService accepts a service from the server's panel that points at
-// the router itself. target is what the owner was shown.
-func (a *Agent) ConfirmService(id, target string) error {
+// ConfirmService accepts a risky service that came from the server's
+// panel. consent is what the owner was shown.
+func (a *Agent) ConfirmService(id, consent string) error {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
 	a.mu.Lock()
 	found := false
 	for _, s := range a.services() {
-		found = found || s.ID == id && s.Validate() == nil && s.Target() == target
+		found = found || s.ID == id && s.Validate() == nil && s.consent() == consent
 	}
 	a.mu.Unlock()
 	if !found {
-		return errf(CodeNotFound, "the service changed meanwhile; look at it again")
+		return errf(CodeChanged, "the service was changed meanwhile; look at it again")
 	}
-	if err := a.change(func(x *settings) { x.Confirmed[id] = target }); err != nil {
+	if err := a.change(func(x *settings) { x.Confirmed[id] = consent }); err != nil {
 		return err
 	}
 	poke(a.apply)
@@ -806,20 +923,8 @@ func (a *Agent) DeleteService(ctx context.Context, id string) error {
 	if !uuidRe.MatchString(id) {
 		return errf(CodeInvalidRequest, "the service id is not a UUID")
 	}
-	var l *ServiceList
-	err := a.withSession(ctx, func(tok string) (err error) {
-		l, err = a.api.deleteService(ctx, tok, id)
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	if err := a.change(func(x *settings) { delete(x.Confirmed, id) }); err != nil {
-		return err
-	}
-	a.setList(l)
-	poke(a.apply)
-	return nil
+	return a.edit(ctx, func(tok string) (*ServiceList, error) { return a.api.deleteService(ctx, tok, id) },
+		func(x *settings) { delete(x.Confirmed, id) })
 }
 
 // Test tries to reach an internal target from the router.
