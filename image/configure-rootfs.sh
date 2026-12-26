@@ -36,6 +36,11 @@ if [ "$(dpkg --print-architecture)" = arm64 ]; then
   sed -i 's/^GRUB_CMDLINE_LINUX=.*/GRUB_CMDLINE_LINUX=""/' /etc/default/grub
 fi
 
+# The user of the Mahan Tunnel agent. The agent always runs; it stays idle
+# until a device token is entered in the panel.
+systemd-sysusers /usr/lib/sysusers.d/mahan-tunnel.conf
+systemctl enable mahan-tunnel
+
 # mahan-agent decides which services run; start from a known state.
 systemctl enable systemd-networkd mahan-agent nftables open-vm-tools ssh
 for u in kea-dhcp4-server unbound frr xl2tpd strongswan strongswan-starter openvpn; do

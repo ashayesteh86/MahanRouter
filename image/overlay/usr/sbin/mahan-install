@@ -127,6 +127,10 @@ if [ -d /var/lib/mahan-router/repo ]; then
   rm -rf "$TARGET/var/lib/mahan-router"
   cp -a /var/lib/mahan-router "$TARGET/var/lib/"
 fi
+# ... and the Mahan Tunnel device, if it was connected there.
+if grep -q '"device_id"' /var/lib/mahan-tunnel/identity.json 2>/dev/null; then
+  cp -a /var/lib/mahan-tunnel "$TARGET/var/lib/"
+fi
 [ -f /etc/shadow ] && cp -a /etc/shadow "$TARGET/etc/shadow"   # keeps a changed root password
 grep -qw mahan.selftest /proc/cmdline && touch "$TARGET/etc/mahan-router/selftest-on-boot"
 

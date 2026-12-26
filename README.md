@@ -47,6 +47,10 @@ config, Git history with commit-confirm, and a Persian/English web panel.
     or as a bridge member.
   - GRE, IPIP, 6to4 and GREv6 tunnels, and MikroTik-compatible EoIP and
     EoIPv6 (layer 2, bridge member possible).
+- **Mahan Tunnel:** publish a camera, a NAS or a web page of the LAN when the
+  line has no public IP (CGNAT, 5G). The router dials out to the tunnel
+  server; no port is opened. Visitors come over HTTPS, optionally with a
+  login. DDNS for lines that do have a public IP.
 - **Policy routing:** send all LAN traffic, chosen devices, or everything
   except Iranian addresses through a tunnel, optionally with DNS through the
   tunnel and a kill switch.
@@ -66,8 +70,9 @@ config, Git history with commit-confirm, and a Persian/English web panel.
 | ![SSH tunnel](docs/images/vpn-ssh.png) | ![DHCP](docs/images/dhcp.png) |
 | ![IPsec site-to-site](docs/images/vpn-ipsec.png) | ![Changes](docs/images/changes.png) |
 | ![Mangle](docs/images/firewall-mangle.png) | ![Routing tables](docs/images/routing-tables.png) |
+| ![Mahan Tunnel](docs/images/tunnel.png) | ![Mahan Tunnel service](docs/images/tunnel-edit.png) |
 
-> **Status:** early (0.8.0). The ISO is tested on VMware and in QEMU (BIOS and
+> **Status:** early (0.9.0). The ISO is tested on VMware and in QEMU (BIOS and
 > UEFI), not yet on physical hardware; the arm64 ISO is tested in QEMU only.
 > There are no per-IP queues and no A/B update yet. [docs/STATUS.md](docs/STATUS.md) lists what
 > is built and what is still missing. The design is in
@@ -123,6 +128,7 @@ config, Git history with commit-confirm, and a Persian/English web panel.
 | Path | Contents |
 |---|---|
 | `cmd/mahan-agent` | core-agent daemon |
+| `cmd/mahan-tunnel` | Mahan Tunnel agent (own user, own service) |
 | `cmd/mrctl` | CLI (talks to the agent; `validate`/`render` also work offline) |
 | `internal/config` | schema, strict YAML parsing, validation, factory default |
 | `internal/render` | pure renderers: nftables, networkd, Kea, Unbound, chrony, FRR, pppd |
@@ -130,10 +136,11 @@ config, Git history with commit-confirm, and a Persian/English web panel.
 | `internal/store` | Git-backed running config + candidate |
 | `internal/agent` | commit / confirm / rollback logic |
 | `internal/api` | REST API |
+| `internal/tunnel` | Mahan Tunnel agent: server API, key, frpc, DDNS; `mocktunnel/` is a stand-in server for tests |
 | `internal/panel` | web panel server: login, sessions, HTTPS, embedded app (`dist/`) |
 | `web/` | web panel source (React + TypeScript) |
 | `examples/` | `factory-default.yaml`, `branch-office.yaml` |
-| `tests/lab/` | network-namespace end-to-end test |
+| `tests/lab/` | network-namespace end-to-end tests, Mahan Tunnel lab, upgrade check |
 | `packaging/systemd/` | `mahan-agent.service`, `mahan-pppoe@.service`, Rozaneh, V2Ray and PPP units |
 | `packaging/accel-ppp/` | builds accel-ppp (PPTP/L2TP/SSTP server) for Debian 12 in a container |
 | `image/` | ISO build (`build-iso.sh`), QEMU test (`test-vm.sh`), files baked into the image (`overlay/`) |
@@ -141,11 +148,14 @@ config, Git history with commit-confirm, and a Persian/English web panel.
 ## Build and test
 
 ```bash
-make build      # bin/mahan-agent, bin/mrctl
+make build      # bin/mahan-agent, bin/mrctl, bin/mahan-tunnel
+make frpc frps  # bin/frpc and, for the tests, bin/frps (pinned release, sha256-checked)
 make sing-box   # bin/sing-box (pinned release, sha256-checked)
 make rozaneh    # bin/rozaneh, only if ../mahan-vpn exists
 make test       # unit tests; checks rendered files with nft/kea/unbound if installed
 make lab        # end-to-end test in network namespaces (root)
+sudo tests/lab/tunnel.sh   # Mahan Tunnel against a mock server, from its real unit file
+tests/lab/upgrade.sh 0.8.0 # an older version's configuration survives the upgrade
 make cross      # static binaries for amd64, arm64, arm, mips, mipsle
 ```
 
@@ -440,6 +450,37 @@ with `sing-box check` before apply, when the binary is installed.
   ssh-keyscan). The unit is `mahan-v2ray-client@<interface>`, the file
   `/etc/mahan-router/v2ray/<interface>.json`.
 
+## Mahan Tunnel
+
+- `mahan-tunnel` is a service of its own (user `mahan-tunnel`, UID 580, no
+  capabilities, sandboxed unit). It follows
+  [docs/tunnel-contract.md](docs/tunnel-contract.md): it enrolls the device,
+  signs in with its Ed25519 key, runs a pinned `frpc`, applies the server's
+  service list and reports status.
+- The key and the device ID are in `/var/lib/mahan-tunnel` (0600), outside
+  the configuration, so backups and history never hold them. The device
+  token is used for one request and not stored. A backup restored on other
+  hardware needs a new token.
+- The configuration has one key, `mahan_tunnel.domain`, which overrides the
+  domain of the build (`make build TUNNEL_DOMAIN=...`). Services belong to
+  the server; edits are live at once, not part of the candidate.
+- The certificate of the server is always verified, for the API and for
+  frpc. The agent reconnects by itself (1 s to 60 s, with jitter) and signs
+  in again each time.
+- A service whose target is the router itself, or lies out of the WAN port
+  (a modem, the provider's network), needs an explicit confirmation, also
+  when it was added in the server's panel. Until then it is not published.
+  The confirmation covers that target, type and access; changing one asks
+  again. Targets must be internal IP addresses.
+- Built-in firewall rule: outgoing TCP 443 of the agent's user. Nothing is
+  opened on the WAN side. With an output policy of `drop`, the internal
+  targets need a rule of their own.
+- DDNS: when the router's WAN address is the one the internet sees, a name
+  under the service's domain can follow it. Behind CGNAT or another router
+  the page recommends the tunnel instead.
+- mahan-agent forwards `/api/v1/tunnel/*` to the agent's Unix socket. Not
+  available in hosted mode yet.
+
 ## OpenVPN
 
 - Client: interface type `openvpn` with an `openvpn` section. Either
@@ -498,6 +539,10 @@ mrctl render my.yaml --out /tmp/preview   # offline: see the generated files
 | GET | `/api/v1/wireguard/status` | `wg show all dump`, parsed |
 | GET | `/api/v1/v2ray/status` | client tunnels and server unit state, log |
 | GET | `/api/v1/rozaneh/status` | unit state, tunnel address, traffic, log, server peers |
+| GET | `/api/v1/tunnel/status` | Mahan Tunnel: connection, subscription, services, DDNS |
+| POST | `/api/v1/tunnel/enroll`, `/connect`, `/disconnect`, `/remove` | link this router (`{"token"}`), switch the tunnel, forget the device |
+| POST/DELETE | `/api/v1/tunnel/services`, `/services/{id}` | add or change (`{"service","confirm"}`), delete |
+| POST | `/api/v1/tunnel/services/{id}/confirm`, `/test`, `/ddns` | accept a service on the router itself, test a target, DDNS on/off |
 
 The Unix socket needs no token, because it is root-only. The TCP listener
 (`--listen`) requires `Authorization: Bearer <token>` from
@@ -517,9 +562,10 @@ Debian 12 packages:
 - `wireguard-tools`
 - `rozaneh` (from `../mahan-vpn`, not a Debian package)
 - `sing-box` 1.14.4 (for V2Ray; `make sing-box` fetches the pinned official release)
+- `frpc` 0.72.1 (for Mahan Tunnel; `make frpc` fetches the pinned official release)
 - `git`
 
 ## License
 
-GPL-3.0. See [LICENSE](LICENSE). sing-box, Debian and the other bundled
+GPL-3.0. See [LICENSE](LICENSE). sing-box, frp (Apache-2.0), Debian and the other bundled
 programs keep their own licenses.

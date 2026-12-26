@@ -1,0 +1,42 @@
+[Unit]
+Description=Mahan Tunnel agent
+Documentation=https://github.com/ashayesteh86/MahanRouter
+After=systemd-networkd.service network-online.target mahan-agent.service
+
+[Service]
+Type=simple
+User=mahan-tunnel
+Group=mahan-tunnel
+ExecStart=/usr/sbin/mahan-tunnel
+Restart=always
+RestartSec=5
+StateDirectory=mahan-tunnel
+StateDirectoryMode=0700
+RuntimeDirectory=mahan-tunnel
+RuntimeDirectoryMode=0700
+UMask=0077
+# It needs the network and its two directories, nothing else.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+PrivateDevices=yes
+PrivateTmp=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

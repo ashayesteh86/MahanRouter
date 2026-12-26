@@ -1,4 +1,4 @@
-# Status (2026-12-01, version 0.8.0)
+# Status (2026-12-26, version 0.9.0)
 
 ## Built and tested
 
@@ -30,6 +30,7 @@
 | VPN: IKEv2 server for phones and laptops (strongSwan, EAP-MSCHAPv2) | Certificate made by the router (own authority) or the user's; PPP server users; own client subnet on the XFRM interface `ppps-ike`, so the internet-only and LAN-access rules apply; split tunnel; sessions list and disconnect; device instructions in the panel | ISO in QEMU with a strongSwan client in a container: login with user name and password against the router-made certificate, wrong password and disabled user refused, internet through the router with LAN and panel blocked, LAN access and split tunnel when allowed, TCP MSS 1360, traffic on the wire only as ESP, disconnect from the panel, server off cleans up; runs next to a site-to-site tunnel and the L2TP/IPsec server. Panel: server set up, user added and certificate downloaded in headless Chromium. Not tried with Windows, iPhone, Mac or Android. |
 | VPN: L2TPv3 | Static tunnel (UDP or IP encapsulation), IP address or bridge member | same lab: ping across, port change rebuilds the tunnel |
 | Tunnels: GRE, IPIP, 6to4, GREv6 (kernel); EoIP, EoIPv6 (`mahan-eoip`, MikroTik format) | IP addresses; EoIP also as a bridge member; GRE key, EoIP tunnel ID and keepalive; firewall accepts each tunnel from its remote | same two-router lab: all six types ping across (IPv4 and IPv6 underlay), EoIP in a bridge on both sides, 1500-byte frames through EoIP/EoIPv6, keepalive takes the link down and up, disable/enable, wrong tunnel ID or GRE key stops traffic, delete; panel: GRE tunnel created in headless Chromium. **Not tried against a real MikroTik** (header layout from bbonev/eoip, unit-tested only). |
+| Mahan Tunnel (own agent + frpc 0.72.1) | Device token enrollment, Ed25519 sign-in, HTTP/HTTPS/TCP services, page with status, expiry and latency, warning for services on the router itself, CGNAT detection, DDNS | **mock server only**, with a real frps: enroll, connect, services, server restart, expired subscription, revoked device, bad, expired and reused tokens; the real unit file behind `output: drop` in a netns lab. The production server, TCP through the client app and a real CGNAT line are not tested |
 | Policy routing | All LAN / chosen devices / all except Iranian addresses through a tunnel; DNS via tunnel; kill switch | real router, see above |
 | arm64 ISO | `ARCH=arm64`: same system and installer for 64-bit ARM with UEFI (GRUB arm64-efi, accel-ppp and sing-box built for arm64) | QEMU `virt` + AAVMF, emulated: ISO boots through UEFI to the installer, live boot with a LAN client (DHCP, DNS, NAT, panel), install to disk, boot from disk. **Not tried on ARM hardware**; boards without UEFI are not covered. |
 | Hosted mode | `mahan-agent -platform hosted`: add-on on a vendor firmware; firewall and NAT with iptables + ipset in chains of its own, `system` interfaces, Rozaneh / V2Ray / SSH tunnel clients run by the agent, policy routes with marks and its own routing tables, config history without git ([HOSTED.md](HOSTED.md)) | network namespace with iptables-legacy; ZLT X28 Pro modem with live traffic from a LAN client (forward accept, address-list block, redirect, port forward, masquerade, unconfirmed commit rolled back, clean removal); WAN-side input rules, cellular and IPv6 traffic not tested, no start at boot. A V2Ray tunnel with a LAN policy route carried web and DNS traffic on the modem and in a namespace lab (kill switch, restart). Rozaneh and SSH tunnels not tried on the modem. Installer for Tozed/ZLT modems (`packaging/hosted/tozed`): starts at boot, checked with two reboots of the modem. LAN address, DHCP and DNS (own dnsmasq), and on Tozed/ZLT modems Wi-Fi, cellular data settings, SMS and USSD; routes only inside routing tables. No other VPN types or dynamic routing in this mode. |
@@ -54,6 +55,11 @@
 - RouterOS `export` → YAML converter.
 
 ## Known limits
+
+- Installing a new ISO erases the Mahan Tunnel key: the router needs a new
+  device token. A cloned disk or VM snapshot carries the key along; only one
+  of the copies can be connected.
+- Mahan Tunnel is not available in hosted mode (no systemd there).
 
 - The binaries are ~8 MB, too large for 16 MB-flash OpenWrt devices. The light
   edition will need a slimmer agent or a UCI translator, as noted in the review

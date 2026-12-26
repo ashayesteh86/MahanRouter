@@ -27,10 +27,12 @@ const (
 	// CompIPsec is strongSwan (L2TP/IPsec), CompPPPServer is accel-ppp.
 	CompIPsec     = "ipsec"
 	CompPPPServer = "pppserver"
+	// CompTunnel is the Mahan Tunnel agent.
+	CompTunnel = "tunnel"
 )
 
 // Order is the apply order of components.
-var Order = []string{CompSystem, CompNetwork, CompFirewall, CompVPN, CompIPsec, CompPPP, CompPPPServer, CompRouting, CompDHCP, CompDNS, CompNTP}
+var Order = []string{CompSystem, CompNetwork, CompFirewall, CompVPN, CompIPsec, CompPPP, CompPPPServer, CompRouting, CompDHCP, CompDNS, CompNTP, CompTunnel}
 
 // File is one rendered file.
 type File struct {
@@ -120,6 +122,7 @@ func Render(c *config.Config) (Bundle, error) {
 	}
 	renderUnbound(c, b)
 	renderChrony(c, b)
+	renderMahanTunnel(c, b)
 	return b, nil
 }
 

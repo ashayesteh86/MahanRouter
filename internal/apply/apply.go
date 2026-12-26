@@ -275,6 +275,8 @@ func componentOf(p string) string {
 		return render.CompDNS
 	case strings.HasPrefix(p, "/etc/chrony"):
 		return render.CompNTP
+	case p == render.MahanTunnelFile:
+		return render.CompTunnel
 	}
 	return render.CompSystem
 }
@@ -355,6 +357,11 @@ func (a *Applier) reload(c *config.Config, comp string, netdevs []string, oldNet
 		return a.svc(c.DNS.Enabled, "unbound.service")
 	case render.CompNTP:
 		return a.svc(true, "chrony.service")
+	case render.CompTunnel:
+		// The unit is always on; the page decides whether it connects. An
+		// install without it (upgraded by hand) must still apply configs.
+		_ = a.run("systemctl", "try-restart", render.MahanTunnelUnit)
+		return nil
 	}
 	return nil
 }

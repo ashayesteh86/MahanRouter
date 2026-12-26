@@ -15,6 +15,7 @@ panel, internet sharing and, optionally, VPN. The Persian version is in
 - [9. LAN, DHCP and DNS](#9-lan-dhcp-and-dns)
 - [10. Firewall and port forwarding](#10-firewall-and-port-forwarding)
 - [11. VPN](#11-vpn)
+  - [Mahan Tunnel](#mahan-tunnel)
 - [12. Command line and SSH](#12-command-line-and-ssh)
 - [13. Backup, history and rollback](#13-backup-history-and-rollback)
 - [14. Upgrading](#14-upgrading)
@@ -46,7 +47,7 @@ For 64-bit ARM machines with UEFI there is a separate ISO (`-arm64.iso`), see be
 next to it:
 
 ```bash
-sha256sum -c mahan-router-0.8.0-amd64.iso.sha256
+sha256sum -c mahan-router-0.9.0-amd64.iso.sha256
 ```
 
 **Or build it yourself** on a Debian 12 or Ubuntu 22.04+ machine:
@@ -135,7 +136,7 @@ network device for the LAN on its own bridge (`vmbr1`, for example).
 Write the ISO to a USB stick:
 
 ```bash
-sudo dd if=mahan-router-0.8.0-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
+sudo dd if=mahan-router-0.9.0-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
 ```
 
 Boot from the stick. On a PC, ports are numbered in PCI order: the on-board
@@ -647,6 +648,41 @@ Two more options:
 Local, private and multicast addresses, and your static routes, always stay
 on their normal path.
 
+### Mahan Tunnel
+
+Use this when the line has no public IP (4G/5G, CGNAT) and you want to reach
+something inside the network: a camera, a NAS, an internal web page. The
+router connects out to the tunnel server. You do not open or forward a port.
+
+![Mahan Tunnel](images/tunnel.png)
+
+1. In the Mahan Tunnel panel, add a device and copy its **device token**. It
+   is shown once and starts with `mht_`.
+2. On the router open *Mahan Tunnel*, paste the token and press *Connect*.
+   Never enter your panel password on the router. If the page asks for a
+   *Service domain*, enter the one from your provider and apply it first.
+3. Press *New service*: a name, the type of the internal service, the public
+   hostname, and the internal IP and port. *Test the internal address* tells
+   you whether the router can reach it.
+   - **HTTP / HTTPS:** opens in a browser, always over HTTPS from outside.
+   - **TCP** (RDP, RTSP, SSH): opens only in the Mahan app, after a login.
+   - **Access:** *Login required* unless everyone may see it.
+
+Services take effect at once; there is no *Review and apply*. They also show
+in the Mahan Tunnel panel, and changes made there reach the router within a
+minute.
+
+- **A service on the router itself** (its own panel or SSH) shows a warning
+  first. Only accept it if you really need it, and use a strong password.
+  An address on the WAN side, such as the modem in front, asks too.
+- **When the subscription ends**, the services stop after the grace period.
+  They come back by themselves after you renew.
+- **New hardware:** the key of the router is not in backups. Make a new token
+  for the device in the panel; the services move along.
+- **DDNS** on the same page is for lines that do have a public IP: a fixed
+  name that follows the address. Behind CGNAT the page tells you to use the
+  tunnel instead.
+
 ## 12. Command line and SSH
 
 SSH works from the LAN; the firewall blocks it from the WAN. Everything the
@@ -725,11 +761,25 @@ There is no A/B update yet. To move to a new version:
 2. Install the new ISO.
 3. Load the backup.
 
+Installing an ISO erases the disk. If the router uses Mahan Tunnel, it also
+needs a new device token afterwards.
+
 On a router you can reach over SSH, replacing `/usr/sbin/mahan-agent` and
 `/usr/sbin/mrctl` and restarting `mahan-agent` also works between minor
 versions. The IKEv2 server also needs two packages that
 older installs do not have:
 `apt install --no-install-recommends libcharon-extauth-plugins libcharon-extra-plugins`.
+
+Mahan Tunnel (new in 0.9.0) needs four more files, from the new ISO or from
+`make build frpc`: `/usr/sbin/mahan-tunnel`, `/usr/sbin/frpc`,
+`/etc/systemd/system/mahan-tunnel.service` and
+`/usr/lib/sysusers.d/mahan-tunnel.conf`. Then run:
+
+```bash
+systemd-sysusers && systemctl daemon-reload && systemctl enable --now mahan-tunnel
+```
+
+Later upgrades done this way keep the device; no new token is needed.
 
 ## 15. Troubleshooting
 
@@ -740,6 +790,7 @@ older installs do not have:
 | No internet on the router | Run `mahan-selftest`. Check the clock (`date`): a very wrong clock breaks DNSSEC. It is fixed automatically once NTP answers. |
 | A change locked you out | Do nothing. After the confirm timeout the router rolls back by itself. |
 | VPN server unreachable from outside | Forward the port on the upstream modem or router. Check the rule counters on the firewall page. |
+| Mahan Tunnel does not connect | The page says why. For more, run `journalctl -u mahan-tunnel`. |
 | A tunnel does not connect | Open its card and click *Show log*. |
 
 Run `mahan-selftest` on the console for a full report of interfaces, services,

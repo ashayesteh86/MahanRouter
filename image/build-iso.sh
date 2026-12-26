@@ -44,7 +44,7 @@ PACKAGES=(
 )
 
 echo ">> building binaries ($VERSION, $ARCH)"
-make -C "$ROOT" build rozaneh sing-box accel-ppp VERSION="$VERSION" ARCH="$ARCH" >/dev/null
+make -C "$ROOT" build frpc rozaneh sing-box accel-ppp VERSION="$VERSION" ARCH="$ARCH" >/dev/null
 ACCEL=$(ls "$ROOT"/dist/cache/accel-ppp-*-deb12-"$ARCH".tar.gz)
 
 # Rozaneh is optional (its source is private); install it when it was built.
@@ -57,10 +57,12 @@ echo ">> bootstrapping Debian 12 (this takes a few minutes)"
 mmdebstrap --architectures="$ARCH" --variant=minbase --components=main,contrib,non-free-firmware \
   --include="$(IFS=,; echo "${PACKAGES[*]}")" \
   --customize-hook="cp -a '$ROOT/image/overlay/.' \"\$1/\"" \
-  --customize-hook="install -m755 '$BIN/mahan-agent' '$BIN/mrctl' '$BIN/mahan-eoip' '$BIN/sing-box' \"\$1/usr/sbin/\"" \
+  --customize-hook="install -m755 '$BIN/mahan-agent' '$BIN/mrctl' '$BIN/mahan-eoip' '$BIN/mahan-tunnel' '$BIN/frpc' '$BIN/sing-box' \"\$1/usr/sbin/\"" \
   "${ROZANEH_HOOK[@]}" \
   --customize-hook="tar -xzf '$ACCEL' -C \"\$1/\" --exclude=./etc --exclude=./usr/lib/systemd --exclude=./var" \
   --customize-hook="install -m644 '$ROOT/packaging/systemd/'*.service \"\$1/etc/systemd/system/\"" \
+  --customize-hook="install -D -m644 '$ROOT/packaging/sysusers.d/mahan-tunnel.conf' \"\$1/usr/lib/sysusers.d/mahan-tunnel.conf\"" \
+  --customize-hook="install -D -m644 '$BIN/frp-LICENSE' \"\$1/usr/share/doc/frpc/LICENSE\"" \
   --customize-hook="mkdir -p \"\$1/etc/mahan-router\" && echo '$VERSION' > \"\$1/etc/mahan-router/version\"" \
   --customize-hook="cp '$ROOT/image/configure-rootfs.sh' \"\$1/tmp/configure.sh\" && chroot \"\$1\" /bin/bash -e /tmp/configure.sh" \
   bookworm "$WORK/rootfs" "$MIRROR" "deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $MIRROR-security bookworm-security main" "deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $MIRROR bookworm-updates main"
