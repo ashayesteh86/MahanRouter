@@ -1,8 +1,10 @@
-# Mahan Tunnel: shared contract (v2)
+# Mahan Tunnel: shared contract (v3)
 
 Copy this file unchanged into both repositories (`docs/tunnel-contract.md`). The router and the server must both follow it. Any change here is made in both repos and bumps the version.
 
-Changes from v1: host names, JSON formats, idempotent enrollment, subscription dates, the frp login and proxy mapping, and DDNS. Everything in v1 still holds.
+Changes from v2: the secret of a `tcp` service never leaves the server, and the client app reaches such services through the server's port 443; the meaning of `region_not_allowed` is written down. No API call, field or frp setting of the router changes, so a router built for v2 keeps working.
+
+Changes from v1 to v2: host names, JSON formats, idempotent enrollment, subscription dates, the frp login and proxy mapping, and DDNS.
 
 `TUNNEL_DOMAIN` is a placeholder for the service domain. Keep it configurable. Two names below it are fixed:
 
@@ -37,7 +39,7 @@ Let a Mahan Router with no public IP (CGNAT, 5G) publish internal services throu
 | PUT `/ddns` | session token | Point the DDNS hostname at the caller's IP |
 | DELETE `/ddns` | session token | Remove the DDNS record |
 
-The signature covers the string `mahan-tunnel-v1:{device_id}:{nonce}`. This prefix names the signature format and stays `v1` in contract v2.
+The signature covers the string `mahan-tunnel-v1:{device_id}:{nonce}`. This prefix names the signature format and stays `v1` in contract v3.
 
 The device token and the session token are sent as `Authorization: Bearer <token>`. Redirects are not followed. Both sides ignore JSON fields they do not know.
 
@@ -81,6 +83,8 @@ POST /status      {"router_version": "0.9.0", "uptime_seconds": 86400, "revision
 
 Errors: `{"code": "...", "message": "..."}` with codes `invalid_token`, `token_expired`, `token_already_used`, `device_revoked`, `subscription_expired`, `hostname_taken`, `hostname_not_verified`, `plan_limit`, `region_not_allowed`, `account_suspended`, `rate_limited`, `ddns_not_public`, `invalid_request`, `session_expired`, `not_found`.
 
+`region_not_allowed` means that the router's address belongs to a country from which this router may not connect. The administrator of the server sets the countries; visitors are not concerned. The API and the frp `Login` plugin both return it, and a running tunnel is closed when it applies. The router keeps its enrollment and tries again with its usual backoff.
+
 ## Service object
 
 ```json
@@ -98,7 +102,8 @@ Errors: `{"code": "...", "message": "..."}` with codes `invalid_token`, `token_e
 
 - The server database is the source of truth. Edits from the router UI go through the API; the router then applies the returned state.
 - `http` and `https` describe the internal target. Visitors always reach the public hostname over HTTPS.
-- `tcp` is always `login_required`. Raw TCP carries no hostname, so it is reachable only through the Mahan client app, never through a public port.
+- `tcp` is always `login_required`. Raw TCP carries no hostname, so it is reachable only through the Mahan client app, never through a public port of its own. The app connects to the server on port 443; the server checks the person and the service for each connection. The service's `hostname` only names it; it does not answer to browsers.
+- A `tcp` service is one TCP port. UDP, and protocols that open further ports (classic FTP), are not supported.
 
 ## Transport
 
@@ -116,7 +121,7 @@ Errors: `{"code": "...", "message": "..."}` with codes `invalid_token`, `token_e
 - A plugin refuses with an error code from this contract as its `reject_reason`, and nothing else in the text.
 - The proxy name is the service `id`, with no `user` prefix. The server's `NewProxy` plugin accepts only enabled services of that device and sets the host names and secrets from its own database, whatever the router sent.
 - `http` and `https` services are both frp type `http`, so the server ends the visitor's TLS and can enforce `login_required`. For `https` the router speaks HTTPS to the internal target. It does not verify that target's certificate, which is usually self-signed; this never applies to the connection to the server.
-- `tcp` services are frp type `stcp`. The router sends a random secret; the server replaces it with its own and gives that one to the client app.
+- `tcp` services are frp type `stcp`. The router sends a random secret; the server replaces it with its own. That one stays on the server: it is given to no router, app or person. Only the server itself opens visitor connections to these proxies, after it has checked the person's login.
 - frps settings the router relies on: `transport.tcpMux = true` and a heartbeat timeout of at least 60 seconds.
 
 ## DDNS
@@ -140,4 +145,4 @@ DELETE /ddns
 
 ## Expiry and revocation
 
-A subscription counts as expired only after its grace period (default 7 days) ends; until then the router works normally. When a subscription expires or a device is revoked, new sessions are refused at once and live tunnels are closed within 5 minutes. Service definitions are kept so renewal restores everything.
+A subscription counts as expired only after its grace period (default 7 days) ends; until then the router works normally. When a subscription expires or a device is revoked, new sessions are refused at once and live tunnels, with all connections of the client app through them, are closed within 5 minutes. Service definitions are kept so renewal restores everything.
